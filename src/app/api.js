@@ -252,7 +252,8 @@ export async function aiSaveKey(apiKey) {
  *
  * @param {{selected:string, instruction:string, language?:string,
  *          contextBefore?:string, contextAfter?:string}} payload
- * @returns {Promise<{text:string, usage?:{promptTokens:number, completionTokens:number}}>}
+ * @returns {Promise<{text:string, usage?:object, needClarify?:string,
+ *          tasks?:string[], missingTasks?:number[]}>}
  */
 export async function aiRewrite(payload) {
   await detectBackend();
@@ -273,5 +274,7 @@ export async function aiRewrite(payload) {
     throw new Error(text.slice(0, 200) || `改写失败 ${res.status}`);
   }
   if (!res.ok) throw new Error((data && data.error) || `改写失败 ${res.status}`);
+  // needClarify 是正常响应（200），不是异常 —— 调用方要保留输入状态继续对话，
+  // 所以这里原样返回，不抛错。
   return data;
 }

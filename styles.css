@@ -32,6 +32,10 @@
   --tk-link: #4ec9b0;
   --tk-punct: #d4d4d4;
   --tk-bool: #569cd6;
+  /* 以下三个此前是硬编码字面量写在 .tk-* 规则里，主题切换时不会跟着变 */
+  --tk-operator: #d4d4d4;
+  --tk-markup-sign: #6e7681;
+  --tk-escape: #d7ba7d;
 
   /* 由设置面板写入 */
   --editor-font-size: 13px;
@@ -75,6 +79,94 @@
   --tk-link: #267f99;
   --tk-punct: #333333;
   --tk-bool: #0000ff;
+  --tk-operator: #333333;
+  --tk-markup-sign: #999999;
+  --tk-escape: #795e26;
+}
+
+/* ================= 主题：暖色（Solarized 深） =================
+ *
+ * 为什么选 Solarized 而不是自己调：它的十六种颜色是经过
+ * 感知均匀性校准的，自己随手配很容易出现「某个 token 在某个
+ * 背景亮度上看着发糊」。改的时候只动色值，不动结构。
+ */
+:root[data-theme="warm"] {
+  --bg: #002b36;
+  --bg-elevated: #073642;
+  --bg-titlebar: #073642;
+  --bg-status: #268bd2;
+  --border: #0a4250;
+  --fg: #93a1a1;
+  --fg-dim: #657b83;
+  --fg-gutter: #586e75;
+  --accent: #268bd2;
+  --caret: #93a1a1;
+  --selection: #0d4b5c;
+  --scroll: #0d4b5c;
+
+  --diag-error: #dc322f;
+  --diag-warning: #b58900;
+
+  --tk-keyword: #859900;
+  --tk-string: #2aa198;
+  --tk-number: #d33682;
+  --tk-comment: #586e75;
+  --tk-key: #268bd2;
+  --tk-property: #268bd2;
+  --tk-tag: #268bd2;
+  --tk-attr: #b58900;
+  --tk-heading: #cb4b16;
+  --tk-bold: #b58900;
+  --tk-italic: #2aa198;
+  --tk-code: #2aa198;
+  --tk-link: #6c71c4;
+  --tk-punct: #839496;
+  --tk-bool: #cb4b16;
+  --tk-operator: #839496;
+  --tk-markup-sign: #586e75;
+  --tk-escape: #b58900;
+}
+
+/* ================= 主题：高对比 =================
+ *
+ * 给长时间盯屏幕或者弱视用。原则是前景纯白、背景近黑、饱和色只落在
+ * 关键词上 —— 全部拉满饱和度反而更难分辨。
+ */
+:root[data-theme="contrast"] {
+  --bg: #000000;
+  --bg-elevated: #0a0a0a;
+  --bg-titlebar: #161616;
+  --bg-status: #0050a0;
+  --border: #3a3a3a;
+  --fg: #ffffff;
+  --fg-dim: #b0b0b0;
+  --fg-gutter: #8a8a8a;
+  --accent: #4ea1ff;
+  --caret: #ffffff;
+  --selection: #1f4c8a;
+  --scroll: #6a6a6a;
+
+  --diag-error: #ff5252;
+  --diag-warning: #ffc400;
+
+  --tk-keyword: #6ab0f3;
+  --tk-string: #ff9e64;
+  --tk-number: #b5f4a5;
+  --tk-comment: #8fd18f;
+  --tk-key: #4dd0e1;
+  --tk-property: #4dd0e1;
+  --tk-tag: #6ab0f3;
+  --tk-attr: #4dd0e1;
+  --tk-heading: #6ab0f3;
+  --tk-bold: #ffd479;
+  --tk-italic: #ff9e64;
+  --tk-code: #ff9e64;
+  --tk-link: #64ffda;
+  --tk-punct: #e0e0e0;
+  --tk-bool: #6ab0f3;
+  --tk-operator: #e0e0e0;
+  --tk-markup-sign: #8a8a8a;
+  --tk-escape: #ffd479;
 }
 
 :root[data-theme="light"] .editor-scroll,
@@ -711,12 +803,12 @@ body {
 
 /* 标记符与内容分层：这层对比正是原版层次感的来源。
    标记符统一压暗，内容保持高饱和。 */
-.tk-markup-sign { color: #6e7681; }
-.tk-link-text { color: #4ec9b0; }
-.tk-link-url { color: #ce9178; text-decoration: underline; }
-.tk-code-lang { color: #858585; font-style: italic; }
-.tk-escape { color: #d7ba7d; }
-.tk-operator { color: #8f8f8f; }
+.tk-markup-sign { color: var(--tk-markup-sign); }
+.tk-link-text { color: var(--tk-link); }
+.tk-link-url { color: var(--tk-string); text-decoration: underline; }
+.tk-code-lang { color: var(--fg-dim); font-style: italic; }
+.tk-escape { color: var(--tk-escape); }
+.tk-operator { color: var(--tk-operator); }
 
 /* ---------------- 侧面板 ---------------- */
 

@@ -201,7 +201,9 @@ func (s *server) handleAIRewrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	text, usage, err := callDeepSeek(cfg, &req)
+	// 三段式流水线：split → execute → verify。详见 pipeline.go。
+	// 出问题时把这一行换回 callDeepSeek(cfg, &req) 即可回到单次调用基线。
+	outcome, err := runRewritePipeline(cfg, chosenModel(cfg), &req)
 	if err != nil {
 		var apiErr *deepseekError
 		if errors.As(err, &apiErr) {
@@ -213,10 +215,39 @@ func (s *server) handleAIRewrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"text":  text,
-		"usage": usage,
-	})
+	resp := map[string]any{
+		"text":  outcome.Text,
+		"usage": outcome.Usage,
+	}
+	// 需要用户补充说明时，这是一次正常的中间状态，不是错误。
+	// 前端据此保留输入框、留住上下文，用户答完可以接着发。
+	if outcome.NeedClarify != "" {
+		resp["needClarify"] = outcome.NeedClarify
+	}
+	// 回传流水线元信息，前端可选择展示。字段缺失等价于单次调用，
+	// 所以老的响应格式仍然合法。
+	if len(outcome.Tasks) > 0 {
+		resp["tasks"] = outcome.Tasks
+	}
+	if len(outcome.MissingTasks) > 0 {
+		resp["missingTasks"] = outcome.MissingTasks
+	}
+	if outcome.Degraded {
+		resp["degraded"] = true
+	}
+	if outcome.VerifySkipped {
+		resp["verifySkipped"] = true
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// chosenModel 取配置里的模型，没配就用默认。
+// 抽出来是因为流水线三步都要用同一个模型名。
+func chosenModel(cfg aiConfig) string {
+	if strings.TrimSpace(cfg.Model) != "" {
+		return cfg.Model
+	}
+	return deepseekModel
 }
 
 type usageInfo struct {
@@ -301,6 +332,13 @@ func callDeepSeek(cfg aiConfig, req *aiRewriteRequest) (string, *usageInfo, erro
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			// finish_reason 是判断输出是否完整的唯一依据。
+			// 值为 "length" 表示撞上 max_tokens 被截断，此时 content
+			// 是一个**半截文本**（实测两次分别停在 ' * @example' 和
+			// '* @param {'）。不加判断的话它会被当成完整结果替换选区，
+			// 造成「前面几十个函数加了注释、后面几十个原代码被半截注释吞掉」
+			// —— 比报错更坏，因为用户不会重试。
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Usage struct {
 			PromptTokens     int `json:"prompt_tokens"`
@@ -314,7 +352,29 @@ func callDeepSeek(cfg aiConfig, req *aiRewriteRequest) (string, *usageInfo, erro
 		return "", nil, fmt.Errorf("响应没有 choices")
 	}
 
-	text := stripCodeFence(parsed.Choices[0].Message.Content)
+	choice := parsed.Choices[0]
+
+	// 截断必须先于任何文本处理判断：stripCodeFence 面对半截围栏
+	// 会把内容剥得更烂，更不能进 diff。
+	if choice.FinishReason == "length" {
+		return "", &usageInfo{
+			PromptTokens:     parsed.Usage.PromptTokens,
+			CompletionTokens: parsed.Usage.CompletionTokens,
+		}, &deepseekError{
+			Status:   http.StatusUnprocessableEntity,
+			Upstream: resp.StatusCode,
+			Message: fmt.Sprintf(
+				"模型输出被截断（达到 %d token 上限），结果不完整，已放弃应用。"+
+					"请缩小选区或把改写拆成几步再试。",
+				maxOutputTokens),
+		}
+	}
+
+	text := stripCodeFence(choice.Message.Content)
+	if strings.TrimSpace(text) == "" {
+		return "", nil, fmt.Errorf("模型返回了空内容（finish_reason=%q）", choice.FinishReason)
+	}
+
 	usage := &usageInfo{
 		PromptTokens:     parsed.Usage.PromptTokens,
 		CompletionTokens: parsed.Usage.CompletionTokens,

@@ -46,15 +46,21 @@ export const SETTINGS_SCHEMA = [
         id: 'editor.fontFamily',
         label: '字体',
         type: 'select',
-        default: 'jetbrains',
+        default: 'cascadia',
+        // 只列本机实测存在的等宽字体。列一堆没装的看起来选项丰富，
+        // 实际每个都回退到同一个字体，用户会以为是 bug。
+        // 换机器重新用 PowerShell 的 InstalledFontCollection 核一遍。
         options: [
-          { value: 'jetbrains', label: 'JetBrains Mono' },
           { value: 'cascadia', label: 'Cascadia Mono' },
+          { value: 'cascadia-code', label: 'Cascadia Code（连字）' },
           { value: 'consolas', label: 'Consolas' },
-          { value: 'monospace', label: '系统等宽' },
+          { value: 'lucida', label: 'Lucida Console' },
+          { value: 'courier', label: 'Courier New' },
+          { value: 'simsun', label: '宋体（SimSun）' },
+          { value: 'monospace', label: '系统默认等宽' },
         ],
         apply: 'attr',
-        hint: '等宽字体；缺字体会自动回退，宽度会自动重新实测',
+        hint: '等宽字体；切换后字形宽度会自动重新实测',
       },
       {
         id: 'editor.theme',
@@ -62,8 +68,10 @@ export const SETTINGS_SCHEMA = [
         type: 'select',
         default: 'dark',
         options: [
-          { value: 'dark', label: '深色' },
+          { value: 'dark', label: '深色（VS Code Dark+）' },
           { value: 'light', label: '浅色' },
+          { value: 'warm', label: '暖色（Solarized）' },
+          { value: 'contrast', label: '高对比' },
         ],
         apply: 'css-var',
         hint: '切换后语法着色配色同步变化',
@@ -261,9 +269,14 @@ export function saveSettings(settings) {
 
 /** 字体族映射 */
 export const FONT_STACKS = {
-  jetbrains: '"JetBrains Mono", "Cascadia Mono", Consolas, "Microsoft YaHei", monospace',
-  cascadia: '"Cascadia Mono", Consolas, "Microsoft YaHei", monospace',
+  // 后四位是中文与符号回退，必须留着：Cascadia / Consolas 都不含中文字形，
+  // 去掉会在中文注释处整行变成方块或回退到非等宽字体，列宽计算随之失效。
+  cascadia: '"Cascadia Mono", "Microsoft YaHei", monospace',
+  'cascadia-code': '"Cascadia Code", "Microsoft YaHei", monospace',
   consolas: 'Consolas, "Microsoft YaHei", monospace',
+  lucida: '"Lucida Console", "Microsoft YaHei", monospace',
+  courier: '"Courier New", "Microsoft YaHei", monospace',
+  simsun: 'SimSun, monospace',
   monospace: 'monospace',
 };
 

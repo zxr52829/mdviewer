@@ -425,11 +425,191 @@ const pythonRules = [
   { re: /\b\d+(?:\.\d+)?\b/y, type: T.NUMBER },
 ];
 
+/* ================= 无词法器语言的规则表 =================
+ *
+ * 背景：registry.js 早就把 go / rust / java / c / cpp / csharp / php / ruby
+ * 映射成了 languageId，但 SCANNERS 表里一直没有对应项，scannerFor 走
+ * `|| (() => [])` 兜底返回空数组 —— 这些文件**从来没有过高亮**，
+ * 整行当纯文本画。所以「主题再好看也单调」的根因在这，不在配色。
+ *
+ * 规则顺序有硬约束：注释 → 字符串 → 关键字 → 字面量 → 数字。
+ * makeRegexScanner 是「以当前位点为起点逐个 rule 试」，先命中的类型优先，
+ * 所以字符串里的关键字必须先被字符串规则吃掉。
+ *
+ * 已知边界（都是刻意取舍）：
+ *   - 不做跨行字符串/块注释。makeRegexScanner 按行喂，`/* … *&#47;` 跨行
+ *     会只在起始行着色。跨行要状态机，与现有架构不符，收益不抵改动面。
+ *   - 不识别类型名、函数名。`Foo`、`DoThing` 一律保持默认前景色。
+ *     要做就得维护词表，那是语言服务的工作，不是高亮器的。
+ *   - Go 的 `:=`、`->` 之类多字符运算符统一走 operator 类型。
+ */
+
+const goRules = [
+  { re: /\/\/[^\n]*/y, type: T.COMMENT },
+  // 单行内闭合的块注释。跨行的做不到 —— makeRegexScanner 按行喂，
+  // 没有跨行状态。`/* 多行` 会在起始行之后失效，这是已声明的边界。
+  { re: /\/\*[\s\S]*?\*\//y, type: T.COMMENT },
+  { re: /`[^`]*`/y, type: T.STRING },
+  { re: /"(?:[^"\\]|\\.)*"/y, type: T.STRING },
+  { re: /'(?:[^'\\]|\\.)*'/y, type: T.STRING },
+  {
+    re: /\b(?:package|import|func|var|const|type|struct|interface|map|chan|go|defer|select|case|default|switch|if|else|for|range|break|continue|return|fallthrough|goto)\b/y,
+    type: T.KEYWORD,
+  },
+  // 内置类型与常用内建函数：Go 里它们没有专门语法，但不上色会显得整片发白
+  {
+    re: /\b(?:bool|byte|rune|string|int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|uintptr|float32|float64|complex64|complex128|error|any)\b/y,
+    type: T.KEY,
+  },
+  {
+    re: /\b(?:make|new|len|cap|append|copy|delete|panic|recover|print|println|close|real|imag|complex)\b/y,
+    type: T.BOOL, // 借用 bool 的蓝色系，避免再开一个 token 变量
+  },
+  { re: /\b(?:true|false|nil|iota)\b/y, type: T.BOOL },
+  // 函数调用名：`Foo(` 里 Foo 着色。实测一屏白色标识符太多会显得「没上色」，
+  // 这条把调用点从白片里挑出来，观感提升最明显。
+  // 追加 (?=\() 前瞻，所以不会把 `if (` 这类关键字误吃进来（关键字规则在前，先命中）。
+  { re: /\b[A-Za-z_]\w*(?=\s*\()/y, type: T.PROPERTY },
+  { re: /\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/y, type: T.NUMBER },
+  { re: /:=|<-|\.\.\.|==|!=|<=|>=|&&|\|\||[+\-*/%&|^<>!]=?/y, type: T.OPERATOR },
+];
+
+const rustRules = [
+  { re: /\/\/[^\n]*/y, type: T.COMMENT },
+  { re: /"(?:[^"\\]|\\.)*"/y, type: T.STRING },
+  { re: /'(?:[^'\\]|\\.)'/y, type: T.STRING },
+  {
+    re: /\b(?:fn|let|mut|const|static|struct|enum|trait|impl|for|while|loop|if|else|match|return|break|continue|use|mod|pub|crate|super|self|Self|where|async|await|move|ref|dyn|unsafe|extern|as|in|type)\b/y,
+    type: T.KEYWORD,
+  },
+  {
+    re: /\b(?:i8|i16|i32|i64|i128|isize|u8|u16|u32|u64|u128|usize|f32|f64|bool|char|str|String|Vec|Option|Result|Box|Rc|Arc|HashMap|HashSet)\b/y,
+    type: T.KEY,
+  },
+  { re: /\b(?:true|false|None|Some|Ok|Err)\b/y, type: T.BOOL },
+  { re: /\b\d+(?:\.\d+)?(?:[iu](?:8|16|32|64|128|size)|f(?:32|64))?\b/y, type: T.NUMBER },
+  { re: /->|=>|::|==|!=|<=|>=|&&|\|\||[+\-*/%&|^<>!]=?/y, type: T.OPERATOR },
+];
+
+const javaRules = [
+  { re: /\/\/[^\n]*/y, type: T.COMMENT },
+  { re: /"(?:[^"\\]|\\.)*"/y, type: T.STRING },
+  { re: /'(?:[^'\\]|\\.)'/y, type: T.STRING },
+  {
+    re: /\b(?:package|import|public|private|protected|static|final|abstract|synchronized|volatile|transient|native|class|interface|enum|extends|implements|new|return|if|else|for|while|do|switch|case|default|break|continue|try|catch|finally|throw|throws|this|super|instanceof|record|sealed|permits|var)\b/y,
+    type: T.KEYWORD,
+  },
+  {
+    re: /\b(?:void|boolean|byte|char|short|int|long|float|double|String|Object|Integer|Long|Double|Boolean|List|Map|Set|ArrayList|HashMap)\b/y,
+    type: T.KEY,
+  },
+  { re: /\b(?:true|false|null)\b/y, type: T.BOOL },
+  { re: /\b\d+(?:\.\d+)?(?:[fFdDlL])?\b/y, type: T.NUMBER },
+  { re: /->|::|==|!=|<=|>=|&&|\|\||[+\-*/%&|^<>!]=?/y, type: T.OPERATOR },
+];
+
+const cRules = [
+  { re: /\/\/[^\n]*/y, type: T.COMMENT },
+  { re: /"(?:[^"\\]|\\.)*"/y, type: T.STRING },
+  { re: /'(?:[^'\\]|\\.)'/y, type: T.STRING },
+  {
+    re: /\b(?:auto|break|case|const|continue|default|do|else|enum|extern|for|goto|if|inline|register|restrict|return|sizeof|static|struct|switch|typedef|union|volatile|while|class|namespace|template|public|private|protected|virtual|override|new|delete|try|catch|throw|using|constexpr|nullptr|operator|friend|explicit|noexcept|decltype|concept|requires|co_await|co_return|co_yield)\b/y,
+    type: T.KEYWORD,
+  },
+  {
+    re: /\b(?:void|bool|char|short|int|long|float|double|signed|unsigned|size_t|ssize_t|int8_t|int16_t|int32_t|int64_t|uint8_t|uint16_t|uint32_t|uint64_t|wchar_t|char8_t|char16_t|char32_t|std|string|vector|map|set|unique_ptr|shared_ptr)\b/y,
+    type: T.KEY,
+  },
+  { re: /\b(?:true|false|nullptr|NULL)\b/y, type: T.BOOL },
+  { re: /\b(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)[uUlLfF]*\b/y, type: T.NUMBER },
+  { re: /#\s*[a-z]+/y, type: T.OPERATOR }, // 预处理指令
+  { re: /->|::|==|!=|<=|>=|&&|\|\||[+\-*/%&|^<>!]=?/y, type: T.OPERATOR },
+];
+
+const csharpRules = [
+  { re: /\/\/[^\n]*/y, type: T.COMMENT },
+  { re: /"(?:[^"\\]|\\.)*"/y, type: T.STRING },
+  { re: /'(?:[^'\\]|\\.)'/y, type: T.STRING },
+  {
+    re: /\b(?:using|namespace|class|interface|struct|enum|record|public|private|protected|internal|static|readonly|const|virtual|override|abstract|sealed|partial|async|await|new|return|if|else|for|foreach|while|do|switch|case|default|break|continue|try|catch|finally|throw|this|base|is|as|in|out|ref|params|where|yield|lock|unchecked|checked)\b/y,
+    type: T.KEYWORD,
+  },
+  {
+    re: /\b(?:void|bool|byte|sbyte|char|decimal|double|float|int|uint|long|ulong|short|ushort|object|string|dynamic|var|Task|List|Dictionary|IEnumerable|Span|Memory)\b/y,
+    type: T.KEY,
+  },
+  { re: /\b(?:true|false|null)\b/y, type: T.BOOL },
+  { re: /\b(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)[fFdDmMuUlL]*\b/y, type: T.NUMBER },
+  { re: /=>|==|!=|<=|>=|&&|\|\||\?\?|\?\.|[+\-*/%&|^<>!]=?|::/y, type: T.OPERATOR },
+];
+
+const phpRules = [
+  { re: /\/\/[^\n]*/y, type: T.COMMENT },
+  { re: /#[^\n]*/y, type: T.COMMENT },
+  { re: /"(?:[^"\\]|\\.)*"/y, type: T.STRING },
+  { re: /'(?:[^'\\]|\\.)*'/y, type: T.STRING },
+  {
+    re: /\b(?:abstract|and|array|as|break|callable|case|catch|class|clone|const|continue|declare|default|do|echo|else|elseif|empty|enddeclare|endfor|endforeach|endif|endswitch|endwhile|enum|extends|final|finally|fn|for|foreach|function|global|goto|if|implements|include|include_once|instanceof|insteadof|interface|isset|list|match|namespace|new|or|print|private|protected|public|readonly|require|require_once|return|static|switch|throw|trait|try|unset|use|var|while|xor|yield)\b/y,
+    type: T.KEYWORD,
+  },
+  {
+    re: /\b(?:bool|int|float|string|array|object|mixed|void|never|iterable|callable|self|parent|static)\b/y,
+    type: T.KEY,
+  },
+  { re: /\b(?:true|false|null|TRUE|FALSE|NULL)\b/y, type: T.BOOL },
+  { re: /\$[A-Za-z_][\w]*/y, type: T.PROPERTY }, // PHP 变量必须带 $，单独上色很直观
+  { re: /\b\d+(?:\.\d+)?\b/y, type: T.NUMBER },
+  { re: /->|=>|::|==|!=|===|!==|<=|>=|&&|\|\||\?\?|[+\-*/%.]=?/y, type: T.OPERATOR },
+];
+
+const rubyRules = [
+  { re: /#[^\n]*/y, type: T.COMMENT },
+  { re: /"(?:[^"\\]|\\.)*"/y, type: T.STRING },
+  { re: /'(?:[^'\\]|\\.)*'/y, type: T.STRING },
+  { re: /:[A-Za-z_]\w*[?!]?/y, type: T.PROPERTY }, // 符号 :foo
+  {
+    re: /\b(?:alias|and|begin|break|case|class|def|defined|do|else|elsif|end|ensure|false|for|if|in|module|next|nil|not|or|redo|rescue|retry|return|self|super|then|true|undef|unless|until|when|while|yield|require|require_relative|attr_accessor|attr_reader|attr_writer|private|protected|public|include|extend|lambda|proc)\b/y,
+    type: T.KEYWORD,
+  },
+  { re: /\b(?:true|false|nil)\b/y, type: T.BOOL },
+  { re: /\b\d+(?:\.\d+)?\b/y, type: T.NUMBER },
+  { re: /==|!=|<=>|=~|!~|<=|>=|&&|\|\||\.\.\.|\.\.|=>|[+\-*/%]=?/y, type: T.OPERATOR },
+];
+
+/* SQL：大小写不敏感，规则全部带 i 标志。
+ *
+ * 与其他语言规则表的结构差异：SQL 的关键字、函数、类型三个词表
+ * 必须按「长词优先」排列，否则 `ORDER` 会先被 `OR` 吃掉、
+ * `INTERVAL` 被 `INT` 吃掉 —— 因为 makeRegexScanner 是正则前缀匹配，
+ * 位置对了就停，不会去比较哪个匹配更长。
+ * 这里的做法是：把可能互为前缀的词各写一条独立规则，长的在前。
+ */
+const sqlRules = [
+  { re: /--[^\n]*/y, type: T.COMMENT },
+  { re: /\/\*[\s\S]*?\*\//y, type: T.COMMENT },
+  { re: /'(?:[^'\\]|\\.|'')*'/y, type: T.STRING },   // SQL 用 '' 转义单引号
+  { re: /"(?:[^"\\]|\\.)*"/y, type: T.STRING },       // 标识符引用（MySQL 默认）
+  { re: /`(?:[^`]|``)*`/y, type: T.STRING },          // MySQL 反引号标识符
+  // 长前缀词先出，避免被短词截断
+  {
+    re: /\b(?:INTERVAL|CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|CHARACTER|VARCHAR|NVARCHAR|DECIMAL|NUMERIC|SERIAL|BIGSERIAL|BOOLEAN|TIMESTAMP|DATETIME|SMALLINT|BIGINT|TINYINT|MEDIUMINT|UNSIGNED|DISTINCT|EXISTS|BETWEEN|UNION|ALL|CASE|WHEN|THEN|ELSE|END|IF|LOOP|RETURN|RETURNS)\b/y,
+    type: T.KEY,
+  },
+  {
+    re: /\b(?:SELECT|FROM|WHERE|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|ALTER|DROP|TRUNCATE|TABLE|VIEW|INDEX|DATABASE|SCHEMA|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|CROSS|ON|USING|GROUP|BY|ORDER|HAVING|LIMIT|OFFSET|AS|AND|OR|NOT|NULL|IS|IN|LIKE|ILIKE|PRIMARY|KEY|FOREIGN|REFERENCES|CONSTRAINT|UNIQUE|DEFAULT|AUTO_INCREMENT|AUTOINCREMENT|CHECK|CASCADE|RESTRICT|BEGIN|COMMIT|ROLLBACK|TRANSACTION|GRANT|REVOKE|WITH|RECURSIVE|OVER|PARTITION|WINDOW|ASC|DESC|EXPLAIN|ANALYZE|VACUUM|IF|EXISTS|ADD|COLUMN|CONVERT|CAST|COALESCE|NULLIF|GREATEST|LEAST)\b/iy,
+    type: T.KEYWORD,
+  },
+  { re: /\b(?:TRUE|FALSE|NULL)\b/iy, type: T.BOOL },
+  { re: /\b(?:COUNT|SUM|AVG|MIN|MAX|ABS|ROUND|CEIL|FLOOR|LENGTH|SUBSTRING|TRIM|UPPER|LOWER|REPLACE|CONCAT|NOW|DATE|YEAR|MONTH|DAY|HOUR|MINUTE|SECOND|ROW_NUMBER|RANK|DENSE_RANK|LAG|LEAD|NTILE)\s*(?=\()/iy, type: T.PROPERTY },
+  { re: /\b\d+(?:\.\d+)?\b/y, type: T.NUMBER },
+  { re: /<>|!=|<=|>=|\|\||::|[=<>+\-*/%]/y, type: T.OPERATOR },
+  { re: /@[A-Za-z_]\w*/y, type: T.PROPERTY },  // 变量（SQL Server / MySQL 会话变量）
+];
+
 const htmlRules = [
   { re: /<!--[\s\S]*?-->/y, type: T.COMMENT },
   { re: /<\/?[a-zA-Z][a-zA-Z0-9-]*/y, type: T.TAG },
   { re: /[a-zA-Z-]+(?==)/y, type: T.ATTR },
-  { re: /"(?:[^"\\]|\\.)*"/y, type: T.STRING },
   { re: /'(?:[^'\\]|\\.)*'/y, type: T.STRING },
 ];
 
@@ -454,6 +634,18 @@ const SCANNERS = {
   python: makeRegexScanner(pythonRules),
   html: makeRegexScanner(htmlRules),
   xml: makeRegexScanner(htmlRules),
+  // 以下八种此前注册了 languageId 却没有词法器，scannerFor 兜底返回空数组，
+  // 整行当纯文本渲染 —— 这是「Go 文件看着单调」的真正原因，不是配色问题。
+  go: makeRegexScanner(goRules),
+  rust: makeRegexScanner(rustRules),
+  java: makeRegexScanner(javaRules),
+  c: makeRegexScanner(cRules),
+  cpp: makeRegexScanner(cRules),
+  csharp: makeRegexScanner(csharpRules),
+  php: makeRegexScanner(phpRules),
+  ruby: makeRegexScanner(rubyRules),
+  // 最后补的一种：registry 第 50 行把 .sql 映射成 'sql'，但一直没有词法器。
+  sql: makeRegexScanner(sqlRules),
 };
 
 const scannerCache = new Map();

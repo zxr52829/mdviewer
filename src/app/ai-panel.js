@@ -139,6 +139,9 @@ export class AiRewritePanel {
     this._ctx = ctx;
     this._result = null;
     this._usage = null;
+    this._pendingClarify = null;
+    this._missingTasks = [];
+    this._tasks = [];
     this.mode = 'input';
     this.el.hidden = false;
     this.diffEl.hidden = true;
@@ -149,6 +152,8 @@ export class AiRewritePanel {
     this.discardBtn.hidden = true;
     this.usageEl.textContent = '';
     this.hintEl.hidden = false;
+    // 重置提示文案：上次可能是「需要补充：…」，不清掉会带到新一次改写
+    this.hintEl.textContent = '只改写选中的部分；结果先看 diff，不会直接落盘';
     this.input.value = '';
     this.input.disabled = false;
     this.sendBtn.disabled = false;
@@ -186,10 +191,27 @@ export class AiRewritePanel {
   /** 发送改写请求 */
   async submit() {
     if (this._busy || !this._ctx) return;
-    const instruction = this.input.value.trim();
-    if (!instruction) {
+    const typed = this.input.value.trim();
+    if (!typed) {
       this._showError('先写一句要求，比如「改成 async/await」');
       return;
+    }
+
+    // 上一轮模型追问过的话，这一次输入是「对追问的回答」。
+    // 要把 原指令 + 追问 + 回答 拼成一条完整指令重发，
+    // 否则模型不知道「第 3 条设计」是在回答哪个问题。
+    //
+    // 格式要求：必须让模型看出用户的回答优先。
+    // 实测用「（追问：…；回答：…）」这种括号附加写法时，模型仍盯着原指令，
+    // 用户回答「好一点」它又问一遍同样的问题 —— 追问变成死循环。
+    // 所以改成显式的多轮记录，并写明「以回答为准」。
+    let instruction = typed;
+    if (this._pendingClarify) {
+      instruction =
+        `用户最初的要求：${this._pendingClarify.original}\n` +
+        `你追问过：${this._pendingClarify.question}\n` +
+        `用户这次回答：${typed}\n\n` +
+        `以用户这次的回答为准执行。回答含糊时按最合理的一种理解去做，不要再重复追问。`;
     }
 
     const settings = this.opts.getSettings() || {};
@@ -215,6 +237,27 @@ export class AiRewritePanel {
       });
       this._result = res.text ?? '';
       this._usage = res.usage || null;
+      // 流水线元信息：自检发现哪几条没落实
+      this._missingTasks = Array.isArray(res.missingTasks) ? res.missingTasks : [];
+      this._tasks = Array.isArray(res.tasks) ? res.tasks : [];
+
+      // 模型要求补充说明：留在输入状态，不关面板、不清上下文，
+      // 把追问显示在提示区，并把输入框清空等用户回答。
+      if (res.needClarify) {
+        this._pendingClarify = { original: instruction, question: res.needClarify };
+        this.input.disabled = false;
+        this.sendBtn.disabled = false;
+        this.input.value = '';
+        this._setBusy(false);
+        this.hintEl.hidden = false;
+        this.hintEl.textContent = '需要补充：' + res.needClarify;
+        this.input.focus();
+        return;
+      }
+
+      // 追问已经解决，清掉待回答问题
+      this._pendingClarify = null;
+
       this.input.disabled = false;
       this.sendBtn.disabled = false;
       this._setBusy(false);
@@ -321,7 +364,17 @@ export class AiRewritePanel {
     this.mode = 'preview';
 
     if (u) {
-      this.usageEl.textContent = `${u.promptTokens || 0} + ${u.completionTokens || 0} tokens`;
+      let label = `${u.promptTokens || 0} + ${u.completionTokens || 0} tokens`;
+      // 自检发现漏项时把提示追加在同一行，不新开 UI 元素。
+      // 只提示不自动重试：自检本身可能误报，自动重试有改坏代码的风险，
+      // 交给用户判断更稳妥。
+      if (this._missingTasks && this._missingTasks.length) {
+        label += ` ⚠ 第 ${this._missingTasks.join('、')} 条未落实`;
+      }
+      this.usageEl.textContent = label;
+      this.usageEl.title = this._missingTasks && this._missingTasks.length
+        ? (this._tasks || []).map((t, i) => `${i + 1}. ${t}`).join('\n')
+        : '';
     } else {
       this.usageEl.textContent = '';
     }
