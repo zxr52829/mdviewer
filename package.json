@@ -5,7 +5,7 @@
   "description": "照 Trae CN 编辑架构实现的最小文本编辑器，支持 Markdown / JSON",
   "type": "module",
   "scripts": {
-    "test": "node test/run-tests.js && node test/find-panel.test.mjs",
+    "test": "node test/run-tests.js && node test/find-panel.test.mjs && node test/console-panel.test.mjs",
     "bench": "node bench/run-all.mjs && node bench/depth-bench.mjs",
     "serve": "node serve.js",
     "verify:bundle": "node tools/verify-bundle.mjs"

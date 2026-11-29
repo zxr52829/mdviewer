@@ -18,6 +18,13 @@ import { diffLines, diffStats, onlyTrailingBlankChange } from '../src/app/line-d
 import { extractSymbols, buildIndex, queryIndex, isIgnoredPath } from '../src/lang/workspace-index.js';
 import { replaceAll, replaceOne, nextMatch, prevMatch } from '../src/lang/find-replace.js';
 import { computeLineDepths, updateLineDepths, updateLineDepthsFrom } from '../src/lang/brackets.js';
+import {
+  PROCESSORS,
+  processorsFor,
+  defaultProcessor,
+  extractLinks,
+  textStats,
+} from '../src/app/console-processors.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join as joinPath, extname } from 'node:path';
 
@@ -1408,6 +1415,154 @@ function eq(name, actual, expected) {
     }
     ok('每个非 plaintext 语言都能产出 token（无静默失效语言）',
       dead.length === 0, `无输出的语言：${dead.join(', ')}`);
+  }
+}
+
+/* ================= 控制台内容处理器 =================
+ *
+ * 这层是纯函数，必须单测。面板只负责展示，判定逻辑全在 processors 里。
+ */
+
+{
+  // 处理器清单自身的一致性
+  ok('处理器 id 唯一',
+    new Set(PROCESSORS.map((p) => p.id)).size === PROCESSORS.length);
+  ok('每个处理器都有 label 与 run',
+    PROCESSORS.every((p) => typeof p.label === 'string' && typeof p.run === 'function'));
+
+  // 按语言过滤
+  const jsonList = processorsFor('json').map((p) => p.id);
+  ok('json 有专属处理器', jsonList.includes('json.format'));
+  ok('json 不会拿到 md 处理器', !jsonList.includes('md.html'));
+  const mdList = processorsFor('markdown').map((p) => p.id);
+  ok('markdown 有专属处理器', mdList.includes('md.html') && mdList.includes('md.links'));
+  ok('markdown 不会拿到 json 格式化', !mdList.includes('json.format'));
+  ok('任意语言都有文本统计兜底',
+    PROCESSORS.some((p) => p.id === 'text.stats' && p.languages === null));
+
+  // 默认处理器选择：点一下就该有结果，不该要求先选
+  eq('json 默认处理器是格式化', defaultProcessor('json').id, 'json.format');
+  eq('markdown 默认处理器是转 HTML', defaultProcessor('markdown').id, 'md.html');
+  eq('go 默认处理器是文本统计', defaultProcessor('go').id, 'text.stats');
+
+  // JSON 格式化：真实执行
+  {
+    const r = PROCESSORS.find((p) => p.id === 'json.format').run({
+      text: '{"a":1,"b":[2,3]}', languageId: 'json', selection: '',
+    });
+    ok('JSON 格式化成功', !r.error);
+    ok('JSON 格式化有缩进', r.text.includes('\n  "a"'));
+  }
+
+  // JSON 格式化失败要报位置，不是笼统失败
+  {
+    const r = PROCESSORS.find((p) => p.id === 'json.format').run({
+      text: '{"a":}', languageId: 'json', selection: '',
+    });
+    ok('非法 JSON 报错', r.error === true);
+    ok('错误含行列位置', /第 \d+ 行/.test(r.text), r.text);
+  }
+
+  // JSON 校验：有效
+  {
+    const r = PROCESSORS.find((p) => p.id === 'json.validate').run({
+      text: '{"a":1}', languageId: 'json', selection: '',
+    });
+    ok('有效 JSON 报成功', !r.error && r.text.includes('有效'));
+  }
+
+  // Markdown → HTML 必须与预览同源
+  {
+    const src = '# 标题\n\n- a\n- b';
+    const r = PROCESSORS.find((p) => p.id === 'md.html').run({
+      text: src, languageId: 'markdown', selection: '',
+    });
+    const direct = renderMarkdown(src).html;
+    eq('md.html 输出与预览渲染完全一致', r.text, direct);
+  }
+
+  // 链接提取
+  {
+    const links = extractLinks(
+      '看 [文档](https://a.test/x) 和 ![图](https://b.test/y.png)，裸链 https://c.test/z',
+    );
+    eq('提取到 3 个链接', links.length, 3);
+    eq('第一个链接锚文本', links[0].text, '文档');
+    eq('第一个链接地址', links[0].url, 'https://a.test/x');
+    ok('图片链接也在内', links.some((l) => l.url === 'https://b.test/y.png'));
+    ok('裸链接也在内', links.some((l) => l.url === 'https://c.test/z'));
+
+    eq('无链接时返回空数组', extractLinks('纯文本没有链接').length, 0);
+  }
+
+  // 文本统计：中文按字、西文按词 —— 混排只报一种数会误导
+  {
+    const stats = textStats('你好世界 hello world\nsecond line');
+    ok('统计含行数', /行数\s+2/.test(stats), stats);
+    ok('中文按字计', /中文\s+4 字/.test(stats), stats);
+    ok('西文按词计', /西文单词\s+4/.test(stats), stats);
+    ok('统计含空行', /其中空行\s+0/.test(stats), stats);
+  }
+
+  // 空文档不能崩
+  {
+    const stats = textStats('');
+    ok('空文本统计不崩', /行数\s+0/.test(stats), stats);
+    const links = extractLinks('');
+    eq('空文本无链接', links.length, 0);
+  }
+
+  // 有选区时额外报选区维度
+  {
+    const stats = textStats('hello world', 'hello');
+    ok('有选区时报选区', stats.includes('选区'), stats);
+  }
+}
+
+/* ================= JSON 错误定位 =================
+ *
+ * V8 有两种报错格式，只认一种会让位置信息全部退化成「第 1 行第 1 列」：
+ *   A. "... in JSON at position N (line L column C)"   有位置
+ *   B. "Unexpected token '}', "{\"a\":}\" is not valid JSON"  无位置，只有回显
+ * 这条 bug 是被控制台的 JSON 校验处理器暴露出来的 —— 界面上一直显示
+ * "第 1 行 第 1 列"，看起来像位置计算没实现，实际是 B 格式没处理。
+ */
+
+{
+  const bad = [
+    // [输入, 期望行, 期望列, 说明]
+    ['{"a":}', 1, 5, 'B 格式：值缺失'],
+    ['{"a":1,}', 1, 8, 'A 格式：尾逗号'],
+    ['{\n  "a": 1\n  "b": 2\n}', 3, 3, 'A 格式：多行缺逗号'],
+    ['{"a":1}x', 1, 8, 'A 格式：尾随垃圾'],
+    ['{"a" 1}', 1, 6, 'A 格式：缺冒号'],
+  ];
+
+  for (const [text, wantLine, wantCol, name] of bad) {
+    const r = json.parseWithLocation(text);
+    ok(`${name} 应判为无效`, r.ok === false);
+    if (!r.ok) {
+      eq(`${name} 行号`, r.error.line, wantLine);
+      eq(`${name} 列号`, r.error.column, wantCol);
+    }
+  }
+
+  // 错误消息必须是人话：不能残留 V8 的原文回显与 position 尾巴
+  {
+    const r = json.parseWithLocation('{"a":}');
+    ok('错误消息不含原文回显', !r.error.message.includes('is not valid JSON'),
+      r.error.message);
+    ok('错误消息不含 position', !/position\s+\d+/i.test(r.error.message),
+      r.error.message);
+    ok('错误消息不含行列出错信息重复', !/line\s+\d+\s+column/i.test(r.error.message),
+      r.error.message);
+    ok('错误消息有实际内容', r.error.message.length > 0, r.error.message);
+  }
+
+  // 合法 JSON 不能被误判
+  {
+    const r = json.parseWithLocation('{"a":1}');
+    ok('合法 JSON 解析成功', r.ok === true);
   }
 }
 

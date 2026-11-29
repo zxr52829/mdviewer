@@ -41,6 +41,14 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16"/><path d="M8 12h12"/><path d="M4 18h16"/></svg>
       </button>
       <span class="titlebar-divider"></span>
+      <!-- 控制台：输出按钮把「对当前内容的处理结果」推进底部面板 -->
+      <button id="btnOutput" class="btn" title="输出处理结果 (Ctrl+`)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg>
+      </button>
+      <button id="btnConsole" class="btn" title="运行日志 (Ctrl+Shift+`)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"/><path d="M8 9h8"/><path d="M8 13h5"/></svg>
+      </button>
+      <span class="titlebar-divider"></span>
       <button id="btnSettings" class="btn" title="设置">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       </button>
@@ -97,6 +105,47 @@
       <div id="previewBody" class="panel-body preview-body"></div>
     </section>
   </main>
+
+  <!-- 底部控制台。
+       两条独立通道：
+         log   —— 运行日志（打开/保存/格式化/诊断/AI/错误），按时间累积。
+                  存在的理由：statusLeft 是单行文本，消息互相覆盖，
+                  出问题时「上一条说了什么」已经没了。
+         output —— 对当前内容的处理结果（JSON 格式化/校验、md 转 HTML、
+                   提取链接、词数统计）。可复制、可插入回编辑器。
+       放 main 之外：它要横跨整个窗口宽度，不受左右分栏影响。 -->
+  <section id="consolePanel" class="console-panel" hidden aria-label="控制台">
+    <div class="console-head">
+      <div class="console-tabs" role="tablist">
+        <button id="consoleTabLog" class="console-tab active" role="tab" aria-selected="true">运行日志</button>
+        <button id="consoleTabOutput" class="console-tab" role="tab" aria-selected="false">输出</button>
+      </div>
+      <span class="console-spacer"></span>
+      <span id="consoleBadge" class="console-badge" hidden>0</span>
+      <!-- 操作按 tab 切换：日志侧是清空，输出侧是复制/插入 -->
+      <div id="consoleActionsLog" class="console-actions">
+        <button id="consoleClear" class="btn btn-small" title="清空日志">清空</button>
+      </div>
+      <div id="consoleActionsOutput" class="console-actions" hidden>
+        <button id="consoleCopy" class="btn btn-small" title="复制输出到剪贴板">复制</button>
+        <button id="consoleInsert" class="btn btn-small" title="把输出插入到光标处">插入</button>
+        <button id="consoleReplaceDoc" class="btn btn-small" title="用输出替换整个文档">替换全文</button>
+      </div>
+      <button id="consoleClose" class="btn btn-small" title="关闭 (Esc)">×</button>
+    </div>
+
+    <!-- 日志视图 -->
+    <div id="consoleLogView" class="console-view console-log" role="log" aria-live="polite"></div>
+
+    <!-- 输出视图：处理结果 + 空态提示 -->
+    <div id="consoleOutputView" class="console-view" hidden>
+      <div id="consoleOutputEmpty" class="console-empty">
+        点工具栏的「输出」按钮，对当前文档生成处理结果。
+        <div class="console-empty-hint">支持：JSON 格式化 / 校验、Markdown 转 HTML、提取链接、文本统计</div>
+      </div>
+      <pre id="consoleOutputBody" class="console-output" hidden></pre>
+    </div>
+  </section>
 
   <footer class="statusbar">
     <span id="statusLeft" class="status-item">就绪</span>

@@ -22,6 +22,8 @@ import { AiRewritePanel } from './ai-panel.js';
 import { FindPanel } from './find-panel.js';
 import { readCursorMemory, saveCursorMemory, clearCursorMemory } from './cursor-memory.js';
 import { makeResizer } from './resizer.js';
+import { ConsolePanel } from './console-panel.js';
+import { processorsFor, defaultProcessor } from './console-processors.js';
 
 const PREVIEW_DEBOUNCE_MS = 120;
 
@@ -40,10 +42,65 @@ export class App {
     this.settings = loadSettings();
     applySettings(this.settings, { root: document.documentElement });
 
+    // 控制台必须先于工具栏初始化：工具栏里的每条状态消息都要同时进日志，
+    // 顺序反过来会在初始化阶段丢消息。
+    this._initConsole();
+
     this._wireToolbar();
     this._initSettingsPanel();
     this._wireResizers();
     this._initAiPanel();
+  }
+
+  /**
+   * 初始化底部控制台。
+   *
+   * 与 statusLeft 的分工：statusLeft 是「当前状态」（一行，会被覆盖），
+   * 控制台是「历史轨迹」（累积，可回溯）。两边都写，因为用户可能只想扫一眼，
+   * 也可能需要回头看前一条说了什么。
+   */
+  _initConsole() {
+    if (!this.dom.consolePanel) return;
+
+    this.console = new ConsolePanel(this.dom.consolePanel, this.dom, {
+      getText: () => (this.model ? this.model.getValue() : ''),
+      getLanguage: () => (this.model ? this.model.languageId : 'plaintext'),
+      getSelection: () => (this.view ? this.view.selectedText() : ''),
+      insertText: (text) => {
+        if (!this.view) return;
+        this.view.insertText(text);
+        this.view.afterEdit();
+      },
+      replaceDocument: (text) => {
+        if (!this.model) return;
+        this.model.setValue(text);
+        this.model.markSaved();
+        this.view?.refresh();
+        this._renderJsonOutlineSafe();
+        this._updateStatus();
+      },
+      notify: (msg) => this._status(msg),
+      onToggle: () => {
+        // 面板占高变化 → 编辑区可用高度变了，必须重排
+        this._onPaneResized();
+      },
+    });
+
+    this.console.log(`mdviewer 就绪 · ${backendMode() === 'exe' ? '桌面模式' : '静态模式'}`, 'info');
+  }
+
+  /**
+   * 统一的状态播报：状态栏一行 + 控制台一条。
+   *
+   * 之前 app.js 里 33 处直接写 statusLeft.textContent，消息互相覆盖，
+   * 出问题后无法回溯。现在全部走这里，一处都不漏。
+   *
+   * @param {string} msg
+   * @param {'info'|'ok'|'warn'|'error'} [level]
+   */
+  _status(msg, level = 'info') {
+    if (this.dom.statusLeft) this.dom.statusLeft.textContent = msg;
+    this.console?.log(msg, level);
   }
 
   /**
@@ -69,10 +126,10 @@ export class App {
         const pos = this.model.offsetToPosition(offset + text.length);
         this.view?.setCursor(pos.line, pos.column);
         this.view?.afterEdit();
-        this.dom.statusLeft.textContent = `AI 改写已应用（Ctrl+Z 可撤销）`;
+        this._status(`AI 改写已应用（Ctrl+Z 可撤销）`, 'ok');
       },
       notify: (msg) => {
-        this.dom.statusLeft.textContent = msg;
+        this._status(msg, 'info');
       },
     });
 
@@ -80,7 +137,7 @@ export class App {
       getModel: () => this.model,
       getView: () => this.view,
       notify: (msg) => {
-        this.dom.statusLeft.textContent = msg;
+        this._status(msg, 'info');
       },
       // 替换改了 model 之后要做的收尾。不调的话：
       // 行数、脏标记、诊断、预览全都停在替换前的状态。
@@ -96,7 +153,7 @@ export class App {
     if (!this.model || !this.view) return;
     const sel = this.view.selection;
     if (!sel) {
-      this.dom.statusLeft.textContent = '先选中要改写的代码，再按 Ctrl+K';
+      this._status('先选中要改写的代码，再按 Ctrl+K', 'warn');
       return;
     }
     const text = this.model.getValue();
@@ -104,7 +161,7 @@ export class App {
     const b = this.model.positionToOffset(sel.end.line, sel.end.column);
     const selected = text.substring(a, b);
     if (!selected.trim()) {
-      this.dom.statusLeft.textContent = '选区是空的';
+      this._status('选区是空的', 'warn');
       return;
     }
 
@@ -216,7 +273,7 @@ export class App {
         });
         this.view.relayout();
       }
-      this.dom.statusLeft.textContent = '已恢复默认设置';
+      this._status('已恢复默认设置', 'ok');
     });
 
     // 光标记忆独立于设置，需要单独一个清空入口：
@@ -224,7 +281,7 @@ export class App {
     // 但用户确实需要一个"把这些自动积累的东西全清掉"的按钮。
     this.dom.btnCursorMemoryClear?.addEventListener('click', () => {
       clearCursorMemory();
-      this.dom.statusLeft.textContent = '已清空光标记忆';
+      this._status('已清空光标记忆', 'ok');
     });
 
     // 遮罩点击关闭 / Esc 关闭
@@ -256,7 +313,7 @@ export class App {
         // 行高变了，滚动位置需要按新行高重算，避免视觉跳动
         this.view.relayout();
       }
-      this.dom.statusLeft.textContent = '设置已应用';
+      this._status('设置已应用', 'ok');
       return;
     }
 
@@ -276,7 +333,7 @@ export class App {
       this.view?.setAutoIndent(value);
     }
 
-    this.dom.statusLeft.textContent = '设置已应用';
+    this._status('设置已应用', 'ok');
   }
 
   /* ---------------- 自动保存 ---------------- */
@@ -303,7 +360,7 @@ export class App {
     this.openText(file.content, file.path || path, {
       displayName: opts.displayName || file.name,
     });
-    if (!opts.silent) this.dom.statusLeft.textContent = `已打开 ${file.name}`;
+    if (!opts.silent) this._status(`已打开 ${file.name}`, 'ok');
   }
 
   /** 兼容旧入口：URL 形式的历史调用 */
@@ -419,7 +476,7 @@ export class App {
   async save() {
     if (!this.model) return;
     const content = this.model.getValue();
-    this.dom.statusLeft.textContent = '保存中…';
+    this._status('保存中…', 'info');
 
     try {
       const res = await saveFile(this.filePath, content);
@@ -428,12 +485,12 @@ export class App {
       this._invalidateWorkspaceIndex();
       this._updateStatus();
       if (res.mode === 'exe') {
-        this.dom.statusLeft.textContent = `已保存 ${basename(this.filePath)}`;
+        this._status(`已保存 ${basename(this.filePath)}`, 'ok');
       } else {
-        this.dom.statusLeft.textContent = `已导出 ${res.name}（静态模式无法写回）`;
+        this._status(`已导出 ${res.name}（静态模式无法写回）`, 'ok');
       }
     } catch (err) {
-      this.dom.statusLeft.textContent = `保存失败：${err.message}`;
+      this._status(`保存失败：${err.message}`, 'error');
     }
   }
 
@@ -522,7 +579,7 @@ export class App {
       try {
         await this.openFile(row.dataset.path);
       } catch (err) {
-        this.dom.statusLeft.textContent = `打开失败：${err.message}`;
+        this._status(`打开失败：${err.message}`, 'error');
       }
     });
   }
@@ -546,6 +603,18 @@ export class App {
     if (isJson) {
       this._renderJsonOutline();
     }
+  }
+
+  /**
+   * 安全版 JSON 大纲刷新：只在确有 JSON 文档时执行。
+   *
+   * 存在理由：控制台的「替换全文」会把任意文本灌进 model，
+   * 如果目标语言不是 JSON，直接渲染大纲会解析非 JSON 内容并抛错。
+   */
+  _renderJsonOutlineSafe() {
+    if (!this.model) return;
+    if (!VALIDATABLE.has(this.model.languageId)) return;
+    this._renderJsonOutline();
   }
 
   _renderJsonOutline() {
@@ -600,7 +669,7 @@ export class App {
     }
     if (this._wsIndexTruncated && !this._wsIndexWarned) {
       this._wsIndexWarned = true;
-      this.dom.statusLeft.textContent = '工作区文件过多，跨文件补全只索引了前一部分';
+      this._status('工作区文件过多，跨文件补全只索引了前一部分', 'warn');
     }
     return queryIndex(this._wsIndex, prefix, {
       excludePath: this.filePath || '',
@@ -798,6 +867,9 @@ export class App {
   _wireToolbar() {
     this.dom.btnFormat.addEventListener('click', () => this.formatDocument());
     this.dom.btnMinify.addEventListener('click', () => this.minifyDocument());
+    // 控制台：输出处理器结果 / 单纯展开日志
+    this.dom.btnOutput?.addEventListener('click', () => this.runProcessor());
+    this.dom.btnConsole?.addEventListener('click', () => this.console?.toggle(undefined, 'log'));
     this.dom.btnUndo.addEventListener('click', () => {
       if (this.model?.undo()) this.view.afterEdit();
     });
@@ -862,7 +934,115 @@ export class App {
         this.findPanel?.open();
         this.dom.replaceInput?.focus();
       }
+      // Ctrl+`  输出结果（与 VS Code 的 Ctrl+` 打开终端同位置，语义相近）
+      // Ctrl+Shift+` 只展开日志
+      // Ctrl+Alt+P  选择处理器（Ctrl+Shift+O 已被「切换工作区」占用）
+      if (k === '`' || e.code === 'Backquote') {
+        e.preventDefault();
+        if (e.shiftKey) this.console?.toggle(undefined, 'log');
+        else this.runProcessor();
+      }
+      if (e.altKey && !e.shiftKey && k === 'p') {
+        e.preventDefault();
+        this.openProcessorMenu();
+      }
     });
+  }
+
+  /**
+   * 执行内容处理器并把结果送进控制台。
+   *
+   * 「点一个按钮就出结果」：不弹选择器、不要求先配置。按当前语言选默认处理器
+   * （JSON → 格式化，Markdown → 转 HTML，其它 → 文本统计）。
+   *
+   * 需要换处理器时用 Ctrl+Shift+O 打开清单（见 openProcessorMenu）。
+   *
+   * @param {string} [processorId] 指定处理器；省略则用当前语言的默认项
+   */
+  runProcessor(processorId) {
+    if (!this.model) {
+      this._status('没有打开的文档', 'warn');
+      return;
+    }
+    const languageId = this.model.languageId;
+    const available = processorsFor(languageId);
+    const proc = processorId
+      ? (available.find((p) => p.id === processorId) || defaultProcessor(languageId))
+      : defaultProcessor(languageId);
+
+    if (!proc) {
+      this._status('当前语言没有可用的处理器', 'warn');
+      return;
+    }
+
+    const ctx = {
+      text: this.model.getValue(),
+      languageId,
+      selection: this.view ? this.view.selectedText() : '',
+    };
+
+    let result;
+    try {
+      result = proc.run(ctx);
+    } catch (err) {
+      // 处理器内部异常不能让整个应用挂掉：它跑在用户内容上，
+      // 任何解析器都可能被畸形输入打崩
+      if (this.console) this.console.showOutput(`处理器异常：${err.message}`, {
+        label: proc.label,
+        error: true,
+      });
+      this._status(`${proc.label} 异常：${err.message}`, 'error');
+      return;
+    }
+
+    if (this.console) {
+      this.console.showOutput(result.text || '', {
+        label: result.label || proc.label,
+        error: !!result.error,
+      });
+    }
+    this._status(
+      result.error ? `${proc.label} 发现问题` : `${proc.label} 完成`,
+      result.error ? 'warn' : 'ok',
+    );
+  }
+
+  /**
+   * 列出当前语言可用的处理器，点选执行。
+   *
+   * 为什么用弹层而不是下拉菜单：项目已有 _askText 的弹层模式，
+   * 复用同一个 DOM 结构比新造一套下拉组件更省，也不会引入定位问题。
+   */
+  async openProcessorMenu() {
+    if (!this.model) {
+      this._status('没有打开的文档', 'warn');
+      return;
+    }
+    const available = processorsFor(this.model.languageId);
+    if (!available.length) {
+      this._status('当前语言没有可用的处理器', 'warn');
+      return;
+    }
+    const listText = available
+      .map((p, i) => `${i + 1}. ${p.label} — ${p.hint}`)
+      .join('\n');
+    const answer = await this._askText({
+      title: `选择处理器（当前语言：${this.model.languageId}）`,
+      value: '1',
+      validate: (v) => {
+        const n = Number(String(v).trim());
+        if (!Number.isInteger(n) || n < 1 || n > available.length) {
+          return `请输入 1 到 ${available.length} 之间的序号`;
+        }
+        return null;
+      },
+    });
+    if (answer === null) return;
+    const idx = Number(String(answer).trim()) - 1;
+    const picked = available[idx];
+    if (picked) this.runProcessor(picked.id);
+    // 弹层里没法显示多行清单，把清单同时写进日志，用户能对着看
+    this.console?.log(`可选处理器：\n${listText}`, 'info');
   }
 
   /**
@@ -873,29 +1053,29 @@ export class App {
    */
   async openViaDialog() {
     try {
-      this.dom.statusLeft.textContent = '等待选择文件…';
+      this._status('等待选择文件…', 'info');
       const picked = await pickFile();
       if (picked.cancelled) {
-        this.dom.statusLeft.textContent = '已取消';
+        this._status('已取消', 'warn');
         return;
       }
       // 服务端可能改了工作区（选到工作区外的文件时）
       if (picked.root) this._updateRootDisplay(picked.root);
       await this.openFile(picked.path, { displayName: picked.name });
       await this.loadTree('.');
-      this.dom.statusLeft.textContent = `已打开 ${picked.name}`;
+      this._status(`已打开 ${picked.name}`, 'ok');
     } catch (err) {
-      this.dom.statusLeft.textContent = `打开失败：${err.message}`;
+      this._status(`打开失败：${err.message}`, 'error');
     }
   }
 
   /** 切换工作区：选目录后整体刷新 */
   async switchWorkspace() {
     try {
-      this.dom.statusLeft.textContent = '等待选择目录…';
+      this._status('等待选择目录…', 'info');
       const picked = await pickDirectory();
       if (picked.cancelled) {
-        this.dom.statusLeft.textContent = '已取消';
+        this._status('已取消', 'warn');
         return;
       }
       const info = await setRoot(picked.path);
@@ -911,12 +1091,12 @@ export class App {
         const hint = info.subdirs
           ? `该目录下 ${info.subdirs} 个子目录里可能有文件，点开看看`
           : '该目录下没有可编辑的文本文件';
-        this.dom.statusLeft.textContent = `已切换到 ${newRoot} — ${hint}`;
+        this._status(`已切换到 ${newRoot} — ${hint}`, 'ok');
         return;
       }
-      this.dom.statusLeft.textContent = `工作区已切换到 ${newRoot}`;
+      this._status(`工作区已切换到 ${newRoot}`, 'ok');
     } catch (err) {
-      this.dom.statusLeft.textContent = `切换失败：${err.message}`;
+      this._status(`切换失败：${err.message}`, 'error');
     }
   }
 
@@ -940,7 +1120,7 @@ export class App {
 
     const name = input.trim();
     if (!name) {
-      this.dom.statusLeft.textContent = '文件名不能为空';
+      this._status('文件名不能为空', 'error');
       return;
     }
 
@@ -948,9 +1128,9 @@ export class App {
       await createFile(name, '');
       await this.loadTree('.');
       await this.openFile(name, { displayName: name });
-      this.dom.statusLeft.textContent = `已新建 ${name}`;
+      this._status(`已新建 ${name}`, 'ok');
     } catch (err) {
-      this.dom.statusLeft.textContent = `新建失败：${err.message}`;
+      this._status(`新建失败：${err.message}`, 'error');
     }
   }
 
@@ -1062,12 +1242,12 @@ export class App {
     if (!this.model) return;
     const lang = this.model.languageId;
     if (!VALIDATABLE.has(lang)) {
-      this.dom.statusLeft.textContent = '当前语言无格式化器';
+      this._status('当前语言无格式化器', 'warn');
       return;
     }
     const res = jsonService.format(this.model.getValue(), { languageId: lang });
     if (!res.ok) {
-      this.dom.statusLeft.textContent = `格式化失败：第 ${res.error.line} 行 ${res.error.message}`;
+      this._status(`格式化失败：第 ${res.error.line} 行 ${res.error.message}`, 'error');
       return;
     }
     this.model.setValue(res.text);
@@ -1075,7 +1255,7 @@ export class App {
     this.view.refresh();
     this._renderJsonOutline();
     this._updateStatus();
-    this.dom.statusLeft.textContent = '已格式化';
+    this._status('已格式化', 'ok');
   }
 
   minifyDocument() {
@@ -1084,14 +1264,14 @@ export class App {
     if (!VALIDATABLE.has(lang)) return;
     const res = jsonService.minify(this.model.getValue(), { languageId: lang });
     if (!res.ok) {
-      this.dom.statusLeft.textContent = `压缩失败：${res.error.message}`;
+      this._status(`压缩失败：${res.error.message}`, 'error');
       return;
     }
     this.model.setValue(res.text);
     this.view.refresh();
     this._renderJsonOutline();
     this._updateStatus();
-    this.dom.statusLeft.textContent = '已压缩';
+    this._status('已压缩', 'ok');
   }
 
   _updateStatus() {

@@ -55,6 +55,24 @@ async function boot() {
     replaceInput: document.getElementById('replaceInput'),
     replaceOne: document.getElementById('replaceOne'),
     replaceAll: document.getElementById('replaceAll'),
+    // 控制台：底部面板 + 工具栏按钮
+    btnOutput: document.getElementById('btnOutput'),
+    btnConsole: document.getElementById('btnConsole'),
+    consolePanel: document.getElementById('consolePanel'),
+    consoleTabLog: document.getElementById('consoleTabLog'),
+    consoleTabOutput: document.getElementById('consoleTabOutput'),
+    consoleBadge: document.getElementById('consoleBadge'),
+    consoleActionsLog: document.getElementById('consoleActionsLog'),
+    consoleActionsOutput: document.getElementById('consoleActionsOutput'),
+    consoleClear: document.getElementById('consoleClear'),
+    consoleCopy: document.getElementById('consoleCopy'),
+    consoleInsert: document.getElementById('consoleInsert'),
+    consoleReplaceDoc: document.getElementById('consoleReplaceDoc'),
+    consoleClose: document.getElementById('consoleClose'),
+    consoleLogView: document.getElementById('consoleLogView'),
+    consoleOutputView: document.getElementById('consoleOutputView'),
+    consoleOutputEmpty: document.getElementById('consoleOutputEmpty'),
+    consoleOutputBody: document.getElementById('consoleOutputBody'),
   };
 
   // 先探测后端能力，决定状态栏与按钮可用性

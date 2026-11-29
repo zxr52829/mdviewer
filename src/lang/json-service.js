@@ -14,19 +14,8 @@ export function parseWithLocation(text) {
   try {
     return { ok: true, value: JSON.parse(text) };
   } catch (e) {
-    // V8 的报错形如 "Unexpected token } in JSON at position 12"
-    const m = /position\s+(\d+)/i.exec(e.message || '');
-    let offset = m ? Number(m[1]) : 0;
-    if (!m) {
-      const lm = /line\s+(\d+)\s+column\s+(\d+)/i.exec(e.message || '');
-      if (lm) {
-        const lines = text.split('\n');
-        const line = Math.max(1, Math.min(Number(lm[1]), lines.length));
-        let acc = 0;
-        for (let i = 0; i < line - 1; i++) acc += lines[i].length + 1;
-        offset = acc + Math.max(0, Number(lm[2]) - 1);
-      }
-    }
+    const raw = e.message || '';
+    let offset = locateError(raw, text);
     offset = Math.max(0, Math.min(offset, text.length));
 
     // offset → line/column
@@ -46,17 +35,105 @@ export function parseWithLocation(text) {
         column: offset - lineStart + 1,
         offset,
         length: 1,
-        message: cleanMessage(e.message),
+        message: cleanMessage(raw),
       },
     };
   }
 }
 
+/**
+ * 从 V8 的报错文本里定位出错偏移。
+ *
+ * V8 有两种格式，必须都认 —— 之前只认第一种，第二种全部退化成
+ * "第 1 行 第 1 列"，等于把位置信息扔了：
+ *
+ *   A. "Expected double-quoted property name in JSON at position 7 (line 1 column 8)"
+ *      → 直接取 position
+ *   B. "Unexpected token '}', "{\"a\":}" is not valid JSON"
+ *      → 没有位置。但报错里回显了出错点附近的原文片段，
+ *        用它在原文里定位即可（片段含出错字符，取最后一次出现更稳）
+ *
+ * 两条都失败时返回 0，但这时至少 message 是干净的。
+ *
+ * @param {string} raw V8 原始消息
+ * @param {string} text 被解析的原文
+ * @returns {number} 0-based 偏移
+ */
+function locateError(raw, text) {
+  // A. 显式 position
+  const pm = /position\s+(\d+)/i.exec(raw);
+  if (pm) return Number(pm[1]);
+
+  // A'. 只有 line/column
+  const lm = /line\s+(\d+)\s+column\s+(\d+)/i.exec(raw);
+  if (lm) {
+    const lines = text.split('\n');
+    const line = Math.max(1, Math.min(Number(lm[1]), lines.length));
+    let acc = 0;
+    for (let i = 0; i < line - 1; i++) acc += lines[i].length + 1;
+    return acc + Math.max(0, Number(lm[2]) - 1);
+  }
+
+  // B. 从回显片段反查。V8 会把出错点附近包成 "..." 回显，
+  //    片段里第一个出现在原文中的位置就是出错区。
+  const snippetMatch = /"((?:[^"\\]|\\.)*)"\s*is not valid JSON/i.exec(raw);
+  if (snippetMatch) {
+    // 还原 V8 转义后的片段（\" → "）
+    const snippet = snippetMatch[1].replace(/\\(.)/g, '$1');
+    if (snippet) {
+      // 优先精确匹配整段
+      const at = text.indexOf(snippet);
+      if (at >= 0) {
+        // 片段起点通常在错误点之前，指向错误字符本身更准确：
+        // 找到片段结束位置往前回退到真正非法的字符代价高，
+        // 这里取片段起点即可 —— 比 "第 1 行 第 1 列" 有用得多。
+        return at;
+      }
+      // 整段匹配不到（V8 会截断首尾），退而求其次取前若干字符定位
+      const head = snippet.slice(0, Math.min(8, snippet.length)).replace(/^[{\[]/, '');
+      if (head) {
+        const hAt = text.indexOf(head);
+        if (hAt >= 0) return hAt;
+      }
+    }
+  }
+
+  return 0;
+}
+
 function cleanMessage(msg) {
   if (!msg) return 'JSON 解析失败';
-  return msg
+  let out = msg
     .replace(/^JSON\.parse:\s*/i, '')
+    // A 格式的尾巴
     .replace(/\s+in JSON at position \d+/i, '')
+    .replace(/\s*\(line \d+ column \d+\)\s*$/i, '');
+
+  // B 格式的尾巴：V8 回显形如  , "{\"a\":}\" is not valid JSON
+  // 内部引号是带反斜杠的转义序列，不能用简单的引号配对去剥。
+  // 做法：定位 "is not valid JSON" 的起点，往前找到第一个 `, "` 分隔，
+  // 中间全部丢弃。这样不受转义影响。
+  const tail = /is not valid JSON\s*$/i;
+  if (tail.test(out)) {
+    const idx = out.search(tail);
+    const head = out.slice(0, idx);
+    // 从右往左找回显段的开头：`, "` 或 `"`（可能前面没有逗号）
+    const cut = head.lastIndexOf(', "');
+    if (cut >= 0) {
+      out = head.slice(0, cut);
+    } else {
+      const q = head.lastIndexOf('"');
+      // 回显至少含一对转义引号，往前找两次
+      const q2 = q > 0 ? head.lastIndexOf('"', q - 1) : -1;
+      out = q2 > 0 ? head.slice(0, q2) : head.slice(0, Math.max(0, q));
+    }
+  }
+
+  return out
+    // A 格式尾巴可能带 position 与括号段，剥两遍确保干净
+    .replace(/\s+in JSON at position \d+/i, '')
+    .replace(/\s+at position \d+/i, '')
+    .replace(/\s*\(line \d+ column \d+\)\s*$/i, '')
     .replace(/^Unexpected token\s*/i, '意外的字符 ')
     .trim();
 }
