@@ -56,8 +56,11 @@ async function boot() {
     replaceOne: document.getElementById('replaceOne'),
     replaceAll: document.getElementById('replaceAll'),
     // 控制台：底部面板 + 工具栏按钮
-    btnOutput: document.getElementById('btnOutput'),
+    btnRun: document.getElementById('btnRun'),
     btnConsole: document.getElementById('btnConsole'),
+    consoleRun: document.getElementById('consoleRun'),
+    consoleStop: document.getElementById('consoleStop'),
+    consoleClearOut: document.getElementById('consoleClearOut'),
     consolePanel: document.getElementById('consolePanel'),
     consoleTabLog: document.getElementById('consoleTabLog'),
     consoleTabOutput: document.getElementById('consoleTabOutput'),

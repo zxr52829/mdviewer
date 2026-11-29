@@ -153,6 +153,10 @@ func main() {
 	mux.HandleFunc("/api/ai/status", srv.handleAIStatus)
 	mux.HandleFunc("/api/ai/key", srv.handleAISaveKey)
 	mux.HandleFunc("/api/ai/rewrite", srv.handleAIRewrite)
+	// 代码执行：把当前文档喂给本机解释器，捕获输出。
+	// 这是"本机脚本启动器"，不是沙箱 —— 边界见 runner.go 头部说明。
+	mux.HandleFunc("/api/run", srv.handleRun)
+	mux.HandleFunc("/api/run/info", srv.handleRunInfo)
 	// 其余路径交给静态资源；找不到时回退到 index.html，支持 ?file= 直达
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {

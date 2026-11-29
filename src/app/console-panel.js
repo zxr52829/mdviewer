@@ -46,7 +46,7 @@ export class ConsolePanel {
     this.entries = []; // { level, text, at, count }
     this.droppedCount = 0;
     this._open = false;
-    this._tab = 'log'; // 'log' | 'output'
+    this._tab = 'output'; // 默认停在输出页：这个面板的主线是"运行看结果"
     this._output = '';
     this._unread = 0;
 
@@ -213,10 +213,71 @@ export class ConsolePanel {
     }
   }
 
-  /* ---------------- 输出 ---------------- */
+  /* ---------------- 运行输出 ---------------- */
 
   /**
-   * 展示一段处理结果。
+   * 清空运行输出视图，准备新一轮执行。
+   *
+   * 与 showOutput 的区别：这里不清日志。执行代码时日志要保留上下文
+   * （上一次跑了什么、报了什么），只有输出区重置。
+   */
+  beginRun(command) {
+    this._output = '';
+    this._runStartAt = Date.now();
+    this.toggle(true, 'output');
+    const body = this.dom.consoleOutputBody;
+    if (body) {
+      body.hidden = false;
+      body.textContent = '';
+      body.classList.remove('is-error');
+    }
+    if (this.dom.consoleOutputEmpty) this.dom.consoleOutputEmpty.hidden = true;
+    if (this.dom.consoleTabOutput) this.dom.consoleTabOutput.textContent = '输出';
+    this._appendRunMeta(`$ ${command}`, 'run-cmd');
+  }
+
+  /** 追加一行运行输出（stdout/stderr/系统提示） */
+  appendRun(text, cls = 'run-out') {
+    const body = this.dom.consoleOutputBody;
+    if (!body) return;
+    const line = document.createElement('span');
+    line.className = `run-line ${cls}`;
+    line.textContent = text;
+    body.appendChild(line);
+    // 输出区初始是 hidden（等 showOutput），执行时必须强制显示
+    body.hidden = false;
+    if (this.dom.consoleOutputEmpty) this.dom.consoleOutputEmpty.hidden = true;
+    body.scrollTop = body.scrollHeight;
+  }
+
+  _appendRunMeta(text, cls) {
+    this.appendRun(text, cls);
+  }
+
+  /**
+   * 结束一次执行，写退出状态。
+   *
+   * @param {{exitCode:number, durationMs:number, timedOut:boolean, truncated:boolean}} res
+   */
+  endRun(res) {
+    const parts = [];
+    if (res.timedOut) parts.push('⏱ 超时已终止');
+    else if (res.exitCode === 0) parts.push('✓ 退出码 0');
+    else parts.push(`✗ 退出码 ${res.exitCode}`);
+    if (typeof res.durationMs === 'number') {
+      parts.push(res.durationMs < 1000
+        ? `${res.durationMs} ms`
+        : `${(res.durationMs / 1000).toFixed(2)} s`);
+    }
+    if (res.truncated) parts.push('⚠ 输出已截断');
+    this.appendRun(parts.join(' · '),
+      res.timedOut || res.exitCode !== 0 ? 'run-fail' : 'run-done');
+    this.log(`执行结束：${parts.join(' · ')}`,
+      res.timedOut || res.exitCode !== 0 ? 'warn' : 'ok');
+  }
+
+  /**
+   * 展示一段处理结果（非执行类：格式化、统计等）。
    * @param {string} text 结果正文
    * @param {{label?:string, error?:boolean}} [opts]
    */
@@ -254,6 +315,23 @@ export class ConsolePanel {
     d.consoleTabOutput?.addEventListener('click', () => this.setTab('output'));
     d.consoleClear?.addEventListener('click', () => this.clearLog());
 
+    // 运行 / 停止 / 清空输出：委托给 App，控制台只管展示
+    d.consoleRun?.addEventListener('click', () => this.deps.onRun?.());
+    d.consoleStop?.addEventListener('click', () => this.deps.onStop?.());
+    d.consoleClearOut?.addEventListener('click', () => {
+      const body = this.dom.consoleOutputBody;
+      if (body) {
+        body.textContent = '';
+        body.hidden = true;
+        body.classList.remove('is-error');
+      }
+      this._output = '';
+      if (this.dom.consoleOutputEmpty) {
+        this.dom.consoleOutputEmpty.hidden = false;
+        this.dom.consoleOutputEmpty.textContent = '点「运行」执行当前文件，输出显示在这里。';
+      }
+    });
+
     d.consoleCopy?.addEventListener('click', async () => {
       if (!this._output) {
         this.deps.notify?.('没有可复制的输出');
@@ -276,24 +354,6 @@ export class ConsolePanel {
           this.deps.notify?.('复制失败');
         }
       }
-    });
-
-    d.consoleInsert?.addEventListener('click', () => {
-      if (!this._output) {
-        this.deps.notify?.('没有可插入的输出');
-        return;
-      }
-      this.deps.insertText?.(this._output);
-      this.deps.notify?.('输出已插入');
-    });
-
-    d.consoleReplaceDoc?.addEventListener('click', () => {
-      if (!this._output) {
-        this.deps.notify?.('没有可替换的输出');
-        return;
-      }
-      this.deps.replaceDocument?.(this._output);
-      this.deps.notify?.('已用输出替换全文');
     });
 
     d.consoleClose?.addEventListener('click', () => this.toggle(false));

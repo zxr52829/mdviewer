@@ -325,3 +325,56 @@ export async function aiRewrite(payload) {
   // 所以这里原样返回，不抛错。
   return data;
 }
+
+/* ---------------- 代码执行 ---------------- */
+
+/**
+ * 查询哪些语言能在本机运行、用哪个解释器。
+ *
+ * 启动时问一次，让不能运行的语言直接禁用按钮并给出原因，
+ * 而不是等用户点了才报"找不到 python"。
+ *
+ * @returns {Promise<{targets:Array<{language:string,label:string,available:boolean,command?:string}>, timeoutMs:number, maxOutput:number}>}
+ */
+export async function runInfo() {
+  await detectBackend();
+  if (state.mode !== 'exe') {
+    return { targets: [], timeoutMs: 0, maxOutput: 0, reason: 'static' };
+  }
+  try {
+    return await getJSON('/api/run/info');
+  } catch {
+    return { targets: [], timeoutMs: 0, maxOutput: 0, reason: 'error' };
+  }
+}
+
+/**
+ * 执行一段代码。
+ *
+ * 与 aiRewrite 的差异：脚本自身的语法错误/异常不是接口失败，
+ * 会以 200 返回，错误信息在 stderr 里。只有"语言不支持/解释器找不到"
+ * 这类环境问题才抛异常。
+ *
+ * @param {{language:string, code:string, stdin?:string}} payload
+ * @returns {Promise<{stdout:string,stderr:string,exitCode:number,durationMs:number,timedOut:boolean,truncated:boolean,command:string}>}
+ */
+export async function runCode(payload) {
+  await detectBackend();
+  if (state.mode !== 'exe') {
+    throw new Error('静态模式没有执行后端，请用 exe 启动');
+  }
+  const res = await fetch('/api/run', {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    throw new Error(text.slice(0, 200) || `执行失败 ${res.status}`);
+  }
+  if (!res.ok) throw new Error((data && data.error) || `执行失败 ${res.status}`);
+  return data;
+}

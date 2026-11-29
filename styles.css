@@ -2000,3 +2000,67 @@ body.resizing-v * {
 .console-output.is-error {
   color: var(--diag-error);
 }
+
+/* ---- 执行输出：stdout / stderr / 元信息分色 ---- */
+
+.console-output {
+  display: block;
+}
+
+.run-line {
+  display: block;
+}
+
+.run-line.run-out {
+  color: var(--fg);
+}
+
+.run-line.run-err {
+  color: var(--diag-error);
+}
+
+.run-line.run-cmd {
+  color: var(--fg-gutter);
+  margin-bottom: 4px;
+}
+
+.run-line.run-dim {
+  color: var(--fg-gutter);
+  font-style: italic;
+}
+
+.run-line.run-done {
+  color: #4ec9b0;
+  margin-top: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.run-line.run-fail {
+  color: var(--diag-warning);
+  margin-top: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+/* 运行按钮：执行中显示脉冲，避免用户以为没点上 */
+.btn.running {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.btn.running::after {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-left: 6px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: run-spin 0.7s linear infinite;
+}
+
+@keyframes run-spin {
+  to { transform: rotate(360deg); }
+}

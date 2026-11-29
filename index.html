@@ -41,12 +41,13 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16"/><path d="M8 12h12"/><path d="M4 18h16"/></svg>
       </button>
       <span class="titlebar-divider"></span>
-      <!-- 控制台：输出按钮把「对当前内容的处理结果」推进底部面板 -->
-      <button id="btnOutput" class="btn" title="输出处理结果 (Ctrl+`)">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg>
+      <!-- 运行：把当前文档当作脚本交给本机解释器，输出进底部控制台 -->
+      <button id="btnRun" class="btn primary" title="运行当前文件 (F5 / Ctrl+Enter)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor" stroke="none"/></svg>
+        <span>运行</span>
       </button>
-      <button id="btnConsole" class="btn" title="运行日志 (Ctrl+Shift+`)">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"/><path d="M8 9h8"/><path d="M8 13h5"/></svg>
+      <button id="btnConsole" class="btn" title="控制台 (Ctrl+`)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg>
       </button>
       <span class="titlebar-divider"></span>
       <button id="btnSettings" class="btn" title="设置">
@@ -117,8 +118,8 @@
   <section id="consolePanel" class="console-panel" hidden aria-label="控制台">
     <div class="console-head">
       <div class="console-tabs" role="tablist">
-        <button id="consoleTabLog" class="console-tab active" role="tab" aria-selected="true">运行日志</button>
-        <button id="consoleTabOutput" class="console-tab" role="tab" aria-selected="false">输出</button>
+        <button id="consoleTabLog" class="console-tab" role="tab" aria-selected="false">运行日志</button>
+        <button id="consoleTabOutput" class="console-tab active" role="tab" aria-selected="true">输出</button>
       </div>
       <span class="console-spacer"></span>
       <span id="consoleBadge" class="console-badge" hidden>0</span>
@@ -126,10 +127,11 @@
       <div id="consoleActionsLog" class="console-actions">
         <button id="consoleClear" class="btn btn-small" title="清空日志">清空</button>
       </div>
-      <div id="consoleActionsOutput" class="console-actions" hidden>
-        <button id="consoleCopy" class="btn btn-small" title="复制输出到剪贴板">复制</button>
-        <button id="consoleInsert" class="btn btn-small" title="把输出插入到光标处">插入</button>
-        <button id="consoleReplaceDoc" class="btn btn-small" title="用输出替换整个文档">替换全文</button>
+      <div id="consoleActionsOutput" class="console-actions">
+        <button id="consoleRun" class="btn btn-small btn-primary" title="运行 (F5)">运行</button>
+        <button id="consoleStop" class="btn btn-small" title="终止执行" disabled>停止</button>
+        <button id="consoleCopy" class="btn btn-small" title="复制输出">复制</button>
+        <button id="consoleClearOut" class="btn btn-small" title="清空输出">清空</button>
       </div>
       <button id="consoleClose" class="btn btn-small" title="关闭 (Esc)">×</button>
     </div>
@@ -140,8 +142,8 @@
     <!-- 输出视图：处理结果 + 空态提示 -->
     <div id="consoleOutputView" class="console-view" hidden>
       <div id="consoleOutputEmpty" class="console-empty">
-        点工具栏的「输出」按钮，对当前文档生成处理结果。
-        <div class="console-empty-hint">支持：JSON 格式化 / 校验、Markdown 转 HTML、提取链接、文本统计</div>
+        点「运行」执行当前文件，输出显示在这里。
+        <div class="console-empty-hint">支持 Python / Node.js / Shell / PowerShell（需本机已安装）</div>
       </div>
       <pre id="consoleOutputBody" class="console-output" hidden></pre>
     </div>

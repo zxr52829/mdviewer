@@ -116,6 +116,73 @@ c.ok('ok 消息'); c.warn('warn 消息'); c.error('error 消息');
 T('三个级别都能写入', c.entries.length === 3);
 T('error 级别正确', c.entries[2].level === 'error');
 
+// ---- 执行流：beginRun / appendRun / endRun ----
+{
+  const c2 = new ConsolePanel(el('section'), {
+    consoleLogView: el(), consoleBadge: el(),
+    consoleTabLog: el('button'), consoleTabOutput: el('button'),
+    consoleActionsLog: el(), consoleActionsOutput: el(),
+    consoleClear: el('button'), consoleCopy: el('button'),
+    consoleClose: el('button'), consoleRun: el('button'), consoleStop: el('button'),
+    consoleClearOut: el('button'),
+    consoleOutputView: el(), consoleOutputEmpty: el(), consoleOutputBody: el('pre'),
+  }, {});
+  T('执行流测试用独立面板', c2.entries.length === 0);
+
+  c2.beginRun('Python untitled.py');
+  T('beginRun 展开面板', c2.isOpen === true);
+  T('beginRun 切到输出页', c2.tab === 'output');
+  T('beginRun 显示命令行', c2.dom.consoleOutputBody.textContent.includes('Python untitled.py'),
+     c2.dom.consoleOutputBody.textContent);
+  T('beginRun 清空上一轮输出',
+     c2.dom.consoleOutputBody.textContent.split('$').length === 2,
+     c2.dom.consoleOutputBody.textContent);
+
+  c2.appendRun('123', 'run-out');
+  T('appendRun 追加 stdout', c2.dom.consoleOutputBody.textContent.includes('123'));
+  c2.appendRun('Traceback...', 'run-err');
+  T('appendRun 追加 stderr', c2.dom.consoleOutputBody.textContent.includes('Traceback'));
+
+  // 成功结束
+  const before = c2.entries.length;
+  c2.endRun({ exitCode: 0, durationMs: 86, timedOut: false, truncated: false });
+  T('endRun 成功写入日志', c2.entries.length === before + 1);
+  T('endRun 成功标记 ✓ 退出码 0',
+     c2.dom.consoleOutputBody.textContent.includes('退出码 0'),
+     c2.dom.consoleOutputBody.textContent);
+
+  // 超时结束
+  c2.beginRun('Python loop.py');
+  c2.endRun({ exitCode: -1, durationMs: 10004, timedOut: true, truncated: false });
+  T('endRun 超时给出明确提示',
+     c2.dom.consoleOutputBody.textContent.includes('超时'),
+     c2.dom.consoleOutputBody.textContent);
+
+  // 非零退出
+  c2.beginRun('Python bad.py');
+  c2.endRun({ exitCode: 1, durationMs: 90, timedOut: false, truncated: false });
+  T('endRun 非零退出码显示出来',
+     c2.dom.consoleOutputBody.textContent.includes('退出码 1'),
+     c2.dom.consoleOutputBody.textContent);
+
+  // 截断提示
+  c2.beginRun('Python noisy.py');
+  c2.endRun({ exitCode: 0, durationMs: 900, timedOut: false, truncated: true });
+  T('endRun 截断时提示',
+     c2.dom.consoleOutputBody.textContent.includes('截断'),
+     c2.dom.consoleOutputBody.textContent);
+
+  // 耗时格式化：毫秒 vs 秒
+  c2.beginRun('x');
+  c2.endRun({ exitCode: 0, durationMs: 86, timedOut: false, truncated: false });
+  T('短耗时显示 ms', c2.dom.consoleOutputBody.textContent.includes('86 ms'),
+     c2.dom.consoleOutputBody.textContent);
+  c2.beginRun('x');
+  c2.endRun({ exitCode: 0, durationMs: 2345, timedOut: false, truncated: false });
+  T('长耗时显示秒', c2.dom.consoleOutputBody.textContent.includes('2.35 s'),
+     c2.dom.consoleOutputBody.textContent);
+}
+
 restore();  // 断言输出必须可见
 let pass=0, fail=0;
 for (const r of results) {

@@ -14,7 +14,7 @@ import { renderMarkdown } from '../preview/markdown-renderer.js';
 import { morphHtml } from '../preview/morph.js';
 import * as jsonService from '../lang/json-service.js';
 import { languageFromPath, basename, PREVIEWABLE, VALIDATABLE, LANGUAGE_LABELS } from '../lang/registry.js';
-import { readFile, saveFile, listDir, pickFile, pickDirectory, setRoot, createFile, detectBackend, backendMode, backendRoot } from './api.js';
+import { readFile, saveFile, listDir, pickFile, pickDirectory, setRoot, createFile, detectBackend, backendMode, backendRoot, runCode, runInfo } from './api.js';
 import { buildIndex, queryIndex, isIgnoredPath } from '../lang/workspace-index.js';
 import { loadSettings, saveSettings, applySettings, defaultSettings, FONT_STACKS } from './settings.js';
 import { SettingsPanel } from './settings-panel.js';
@@ -37,6 +37,9 @@ export class App {
     this._previewLineMap = [];
     this._lastDiagTimer = 0;
     this._autoSaveTimer = 0;
+    // 执行状态：同一时刻只允许一个脚本在跑（避免并发抢工作目录）
+    this._running = false;
+    this._runInfoCache = null;
 
     // 设置：先加载并应用外观（此时还没有视图，只写 CSS 变量）
     this.settings = loadSettings();
@@ -80,6 +83,9 @@ export class App {
         this._updateStatus();
       },
       notify: (msg) => this._status(msg),
+      // 控制台里的「运行 / 停止」按钮委托回来
+      onRun: () => this.runFile(),
+      onStop: () => this._status('当前为同步执行，无法中途停止（超时 10 秒自动终止）', 'warn'),
       onToggle: () => {
         // 面板占高变化 → 编辑区可用高度变了，必须重排
         this._onPaneResized();
@@ -867,9 +873,9 @@ export class App {
   _wireToolbar() {
     this.dom.btnFormat.addEventListener('click', () => this.formatDocument());
     this.dom.btnMinify.addEventListener('click', () => this.minifyDocument());
-    // 控制台：输出处理器结果 / 单纯展开日志
-    this.dom.btnOutput?.addEventListener('click', () => this.runProcessor());
-    this.dom.btnConsole?.addEventListener('click', () => this.console?.toggle(undefined, 'log'));
+    // 控制台：运行当前文件 / 展开面板
+    this.dom.btnRun?.addEventListener('click', () => this.runFile());
+    this.dom.btnConsole?.addEventListener('click', () => this.console?.toggle(true, 'log'));
     this.dom.btnUndo.addEventListener('click', () => {
       if (this.model?.undo()) this.view.afterEdit();
     });
@@ -934,123 +940,114 @@ export class App {
         this.findPanel?.open();
         this.dom.replaceInput?.focus();
       }
-      // Ctrl+`  输出结果（与 VS Code 的 Ctrl+` 打开终端同位置，语义相近）
-      // Ctrl+Shift+` 只展开日志
-      // Ctrl+Alt+P  选择处理器（Ctrl+Shift+O 已被「切换工作区」占用）
+      // Ctrl+` 展开/收起控制台；F5 或 Ctrl+Enter 运行当前文件
       if (k === '`' || e.code === 'Backquote') {
         e.preventDefault();
-        if (e.shiftKey) this.console?.toggle(undefined, 'log');
-        else this.runProcessor();
+        this.console?.toggle(undefined, 'output');
+        return;
       }
-      if (e.altKey && !e.shiftKey && k === 'p') {
+      if (e.code === 'F5' || (e.ctrlKey && e.key === 'Enter')) {
         e.preventDefault();
-        this.openProcessorMenu();
+        this.runFile();
       }
     });
   }
 
   /**
-   * 执行内容处理器并把结果送进控制台。
+   * 运行当前文件。
    *
-   * 「点一个按钮就出结果」：不弹选择器、不要求先配置。按当前语言选默认处理器
-   * （JSON → 格式化，Markdown → 转 HTML，其它 → 文本统计）。
+   * 把文档全文作为脚本交给本机解释器（Python / Node / Shell / PowerShell），
+   * stdout 与 stderr 实时写进底部控制台。
    *
-   * 需要换处理器时用 Ctrl+Shift+O 打开清单（见 openProcessorMenu）。
-   *
-   * @param {string} [processorId] 指定处理器；省略则用当前语言的默认项
+   * 关键语义：脚本自己报错（语法错、抛异常、非零退出）是**正常结果**，
+   * 要原样展示而不是包装成"运行失败"。只有环境问题（该语言不支持、
+   * 本机没装解释器）才走错误提示。
    */
-  runProcessor(processorId) {
+  async runFile() {
     if (!this.model) {
       this._status('没有打开的文档', 'warn');
       return;
     }
+    if (this._running) {
+      this._status('上一次执行还没结束', 'warn');
+      return;
+    }
+
     const languageId = this.model.languageId;
-    const available = processorsFor(languageId);
-    const proc = processorId
-      ? (available.find((p) => p.id === processorId) || defaultProcessor(languageId))
-      : defaultProcessor(languageId);
+    const info = await this._runInfo();
+    const target = (info.targets || []).find((t) => t.language === languageId);
 
-    if (!proc) {
-      this._status('当前语言没有可用的处理器', 'warn');
+    if (!target) {
+      const supported = (info.targets || []).map((t) => t.label).join(' / ') || '（后端不可用）';
+      this._status(`当前语言不支持运行：${languageId}。可运行：${supported}`, 'warn');
+      this.console?.log(`跳过执行：${languageId} 不在可运行语言列表内（${supported}）`, 'warn');
+      return;
+    }
+    if (!target.available) {
+      this._status(`未找到 ${target.label} 解释器，请先安装并确认在 PATH 中`, 'error');
       return;
     }
 
-    const ctx = {
-      text: this.model.getValue(),
-      languageId,
-      selection: this.view ? this.view.selectedText() : '',
-    };
+    const code = this.model.getValue();
+    if (!code.trim()) {
+      this._status('文件是空的', 'warn');
+      return;
+    }
 
-    let result;
+    this._running = true;
+    this.dom.btnRun?.classList.add('running');
+    if (this.dom.consoleRun) this.dom.consoleRun.disabled = true;
+    if (this.dom.consoleStop) this.dom.consoleStop.disabled = false;
+
+    const label = target.label;
+    this.console?.beginRun(`${label} ${this.filePath || '(未命名)'}`);
+    this._status(`正在运行 ${label}…`, 'info');
+
     try {
-      result = proc.run(ctx);
+      const res = await runCode({ language: languageId, code });
+
+      // stdout 与 stderr 分开着色：混在一起时用户分不清哪句是自己印的、
+      // 哪句是报错。这是控制台的基本要求。
+      if (res.stdout) this.console?.appendRun(res.stdout, 'run-out');
+      if (res.stderr) this.console?.appendRun(res.stderr, 'run-err');
+      if (!res.stdout && !res.stderr) this.console?.appendRun('(无输出)', 'run-dim');
+      this.console?.endRun(res);
+
+      this._status(
+        res.timedOut ? `${label} 执行超时（10 秒）已终止`
+          : res.exitCode === 0 ? `${label} 执行完成`
+            : `${label} 退出码 ${res.exitCode}`,
+        res.timedOut || res.exitCode !== 0 ? 'warn' : 'ok',
+      );
     } catch (err) {
-      // 处理器内部异常不能让整个应用挂掉：它跑在用户内容上，
-      // 任何解析器都可能被畸形输入打崩
-      if (this.console) this.console.showOutput(`处理器异常：${err.message}`, {
-        label: proc.label,
-        error: true,
-      });
-      this._status(`${proc.label} 异常：${err.message}`, 'error');
-      return;
+      // 到这里是环境类失败：解释器起不来、后端不可用等
+      this.console?.appendRun(err.message, 'run-err');
+      this.console?.endRun({ exitCode: -1, timedOut: false, truncated: false });
+      this._status(`运行失败：${err.message}`, 'error');
+    } finally {
+      this._running = false;
+      this.dom.btnRun?.classList.remove('running');
+      if (this.dom.consoleRun) this.dom.consoleRun.disabled = false;
+      if (this.dom.consoleStop) this.dom.consoleStop.disabled = true;
+      this.view?.focus();
     }
-
-    if (this.console) {
-      this.console.showOutput(result.text || '', {
-        label: result.label || proc.label,
-        error: !!result.error,
-      });
-    }
-    this._status(
-      result.error ? `${proc.label} 发现问题` : `${proc.label} 完成`,
-      result.error ? 'warn' : 'ok',
-    );
   }
 
   /**
-   * 列出当前语言可用的处理器，点选执行。
-   *
-   * 为什么用弹层而不是下拉菜单：项目已有 _askText 的弹层模式，
-   * 复用同一个 DOM 结构比新造一套下拉组件更省，也不会引入定位问题。
+   * 取可运行语言清单（带缓存）。
+   * 解释器是否可用在进程生命周期内不变，一次足够。
    */
-  async openProcessorMenu() {
-    if (!this.model) {
-      this._status('没有打开的文档', 'warn');
-      return;
+  async _runInfo() {
+    if (this._runInfoCache) return this._runInfoCache;
+    try {
+      this._runInfoCache = await runInfo();
+    } catch {
+      this._runInfoCache = { targets: [] };
     }
-    const available = processorsFor(this.model.languageId);
-    if (!available.length) {
-      this._status('当前语言没有可用的处理器', 'warn');
-      return;
-    }
-    const listText = available
-      .map((p, i) => `${i + 1}. ${p.label} — ${p.hint}`)
-      .join('\n');
-    const answer = await this._askText({
-      title: `选择处理器（当前语言：${this.model.languageId}）`,
-      value: '1',
-      validate: (v) => {
-        const n = Number(String(v).trim());
-        if (!Number.isInteger(n) || n < 1 || n > available.length) {
-          return `请输入 1 到 ${available.length} 之间的序号`;
-        }
-        return null;
-      },
-    });
-    if (answer === null) return;
-    const idx = Number(String(answer).trim()) - 1;
-    const picked = available[idx];
-    if (picked) this.runProcessor(picked.id);
-    // 弹层里没法显示多行清单，把清单同时写进日志，用户能对着看
-    this.console?.log(`可选处理器：\n${listText}`, 'info');
+    return this._runInfoCache;
   }
 
-  /**
-   * 通过系统文件框打开。
-   *
-   * 允许选工作区外的文件：服务端会自动把工作区切到该文件所在目录，
-   * 然后返回新的 root。前端刷新文件树与路径显示。
-   */
+
   async openViaDialog() {
     try {
       this._status('等待选择文件…', 'info');
