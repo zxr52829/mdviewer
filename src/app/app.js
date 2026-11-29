@@ -93,6 +93,21 @@ export class App {
     });
 
     this.console.log(`mdviewer 就绪 · ${backendMode() === 'exe' ? '桌面模式' : '静态模式'}`, 'info');
+
+    // 处理器菜单：每个文档切换时按当前语言刷新（JSON 有格式化、md 有转 HTML）
+    this._refreshProcessMenu();
+  }
+
+  /**
+   * 刷新控制台「处理」菜单。
+   *
+   * 与「运行」的区别：运行是执行代码看它输出什么，处理是改写/分析现有内容。
+   * 两者共用同一个输出页，所以处理器结果也要能复制。
+   */
+  _refreshProcessMenu() {
+    if (!this.console) return;
+    const languageId = this.model ? this.model.languageId : 'plaintext';
+    this.console.setProcessors(processorsFor(languageId), (id) => this.runProcessor(id));
   }
 
   /**
@@ -437,6 +452,8 @@ export class App {
     }
 
     this._configureSidePanel(languageId);
+    // 语言变了，可用处理器也跟着变（JSON 有格式化、Go 只有统计）
+    this._refreshProcessMenu();
     // 分栏状态定稿后再重排：构造视图时面板还没打开，编辑器宽度是临时的，
     // 据此算出的内容区宽度会偏大一倍，必须在这里纠正。
     this.view.relayout();
@@ -1047,7 +1064,73 @@ export class App {
     return this._runInfoCache;
   }
 
+  /**
+   * 执行内容处理器，结果写入控制台输出页。
+   *
+   * 「处理」与「运行」共用输出页，但走完全不同的路径：
+   *   运行 → 后端起子进程执行代码，看它印出什么
+   *   处理 → 前端纯函数变换现有文本（格式化/转换/统计），不执行任何代码
+   *
+   * 为什么必须分开：把"改写我的文档"和"执行这段代码"混成一个按钮，
+   * 用户永远分不清点下去是安全的还是有副作用的。
+   *
+   * @param {string} processorId 处理器 id（来自 console-processors 清单）
+   */
+  runProcessor(processorId) {
+    if (!this.model) {
+      this._status('没有打开的文档', 'warn');
+      return;
+    }
+    const languageId = this.model.languageId;
+    const available = processorsFor(languageId);
+    const proc = processorId
+      ? (available.find((p) => p.id === processorId) || defaultProcessor(languageId))
+      : defaultProcessor(languageId);
 
+    if (!proc) {
+      this._status('当前语言没有可用的处理器', 'warn');
+      return;
+    }
+
+    const ctx = {
+      text: this.model.getValue(),
+      languageId,
+      selection: this.view ? this.view.selectedText() : '',
+    };
+
+    let result;
+    try {
+      result = proc.run(ctx);
+    } catch (err) {
+      // 处理器跑在用户内容上，任何解析器都可能被畸形输入打崩，
+      // 异常不该冒到调用栈外
+      this.console?.showOutput(`处理器异常：${err.message}`, {
+        label: proc.label,
+        error: true,
+      });
+      this._status(`${proc.label} 异常：${err.message}`, 'error');
+      return;
+    }
+
+    const body = this.dom.consoleOutputBody;
+    if (body) body.classList.toggle('is-processed', !result.error);
+
+    this.console?.showOutput(result.text || '', {
+      label: result.label || proc.label,
+      error: !!result.error,
+    });
+    this._status(
+      result.error ? `${proc.label} 发现问题` : `${proc.label} 完成`,
+      result.error ? 'warn' : 'ok',
+    );
+  }
+
+  /**
+   * 通过系统文件框打开。
+   *
+   * 允许选工作区外的文件：服务端会自动把工作区切到该文件所在目录，
+   * 然后返回新的 root。前端刷新文件树与路径显示。
+   */
   async openViaDialog() {
     try {
       this._status('等待选择文件…', 'info');

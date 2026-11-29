@@ -61,6 +61,8 @@ async function boot() {
     consoleRun: document.getElementById('consoleRun'),
     consoleStop: document.getElementById('consoleStop'),
     consoleClearOut: document.getElementById('consoleClearOut'),
+    consoleProcess: document.getElementById('consoleProcess'),
+    consoleProcessMenu: document.getElementById('consoleProcessMenu'),
     consolePanel: document.getElementById('consolePanel'),
     consoleTabLog: document.getElementById('consoleTabLog'),
     consoleTabOutput: document.getElementById('consoleTabOutput'),

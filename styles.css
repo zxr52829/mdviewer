@@ -2064,3 +2064,67 @@ body.resizing-v * {
 @keyframes run-spin {
   to { transform: rotate(360deg); }
 }
+
+/* ---- 控制台「处理」下拉菜单 ---- */
+
+.console-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.menu-caret {
+  font-size: 9px;
+  opacity: 0.7;
+  margin-left: 2px;
+}
+
+.console-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 190px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+}
+
+.console-menu[hidden] {
+  display: none;
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  padding: 5px 9px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.menu-item:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.menu-item .menu-hint {
+  margin-left: 8px;
+  color: var(--fg-gutter);
+  font-size: 11px;
+}
+
+.menu-item.is-disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 处理器结果区：与执行输出共用 #consoleOutputBody，只区分颜色 */
+.console-output.is-processed {
+  color: var(--fg);
+}

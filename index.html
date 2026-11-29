@@ -130,6 +130,15 @@
       <div id="consoleActionsOutput" class="console-actions">
         <button id="consoleRun" class="btn btn-small btn-primary" title="运行 (F5)">运行</button>
         <button id="consoleStop" class="btn btn-small" title="终止执行" disabled>停止</button>
+        <!-- 处理：对当前文档做非执行类变换（格式化/转换/统计），
+             结果写入同一个输出页。与「运行」并列但语义不同：
+             运行是执行代码看它输出什么，处理是改写/分析现有内容。 -->
+        <div class="console-menu-wrap">
+          <button id="consoleProcess" class="btn btn-small" aria-haspopup="menu" aria-expanded="false" title="对当前文档做处理">
+            处理 <span class="menu-caret">▾</span>
+          </button>
+          <div id="consoleProcessMenu" class="console-menu" role="menu" hidden></div>
+        </div>
         <button id="consoleCopy" class="btn btn-small" title="复制输出">复制</button>
         <button id="consoleClearOut" class="btn btn-small" title="清空输出">清空</button>
       </div>

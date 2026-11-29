@@ -183,6 +183,61 @@ T('error 级别正确', c.entries[2].level === 'error');
      c2.dom.consoleOutputBody.textContent);
 }
 
+// ---- 处理菜单 ----
+{
+  const dom3 = {
+    consoleLogView: el(), consoleBadge: el(),
+    consoleTabLog: el('button'), consoleTabOutput: el('button'),
+    consoleActionsLog: el(), consoleActionsOutput: el(),
+    consoleClear: el('button'), consoleCopy: el('button'),
+    consoleClose: el('button'), consoleRun: el('button'), consoleStop: el('button'),
+    consoleClearOut: el('button'),
+    consoleProcess: el('button'), consoleProcessMenu: el(),
+    consoleOutputView: el(), consoleOutputEmpty: el(), consoleOutputBody: el('pre'),
+  };
+  // 菜单定位要用到 getBoundingClientRect，补一个桩
+  dom3.consoleProcess.getBoundingClientRect = () => ({ left: 100, right: 160, top: 100, bottom: 122, width: 60, height: 22 });
+  dom3.consoleProcessMenu.offsetHeight = 120;
+
+  let picked = null;
+  const c3 = new ConsolePanel(el('section'), dom3, {});
+  const list = [
+    { id: 'json.format', label: 'JSON 格式化', hint: '按 2 空格缩进' },
+    { id: 'text.stats', label: '文本统计', hint: '行数/字符' },
+  ];
+  c3.setProcessors(list, (id) => { picked = id; });
+
+  T('菜单项数量与处理器一致', dom3.consoleProcessMenu.children.length === 2,
+     `实际 ${dom3.consoleProcessMenu.children.length}`);
+  T('菜单项带 label', dom3.consoleProcessMenu.children[0].textContent.includes('JSON 格式化'),
+     dom3.consoleProcessMenu.children[0].textContent);
+  T('菜单项带 hint', dom3.consoleProcessMenu.children[0].textContent.includes('按 2 空格缩进'));
+
+  T('初始菜单关闭', c3.processMenuOpen === false);
+  c3.openProcessMenu();
+  T('openProcessMenu 打开', c3.processMenuOpen === true && dom3.consoleProcessMenu.hidden === false);
+  T('打开后 aria-expanded=true', dom3.consoleProcess.getAttribute('aria-expanded') === 'true');
+  c3.closeProcessMenu();
+  T('closeProcessMenu 关闭', c3.processMenuOpen === false && dom3.consoleProcessMenu.hidden === true);
+
+  // 点击菜单项应回调且自动关闭
+  c3.openProcessMenu();
+  dom3.consoleProcessMenu.children[0].fire('click');
+  T('点菜单项触发回调', picked === 'json.format', `实际 ${picked}`);
+  T('点选后菜单自动关闭', c3.processMenuOpen === false);
+
+  // 空清单：菜单给出提示且按钮禁用
+  const dom4 = Object.assign({}, dom3, {
+    consoleProcess: el('button'), consoleProcessMenu: el(),
+  });
+  dom4.consoleProcess.getBoundingClientRect = dom3.consoleProcess.getBoundingClientRect;
+  const c4 = new ConsolePanel(el('section'), dom4, {});
+  c4.setProcessors([], () => {});
+  T('空清单时按钮禁用', dom4.consoleProcess.disabled === true);
+  T('空清单时给提示', dom4.consoleProcessMenu.textContent.includes('没有可用处理器'),
+     dom4.consoleProcessMenu.textContent);
+}
+
 restore();  // 断言输出必须可见
 let pass=0, fail=0;
 for (const r of results) {

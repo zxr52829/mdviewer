@@ -213,6 +213,98 @@ export class ConsolePanel {
     }
   }
 
+  /* ---------------- 处理菜单 ---------------- */
+
+  /**
+   * 用处理器清单填充下拉菜单。
+   *
+   * 由 App 在文档切换时调用一次 —— 可用处理器取决于当前语言
+   * （JSON 有格式化、Markdown 有转 HTML，Go 只有文本统计）。
+   *
+   * @param {Array<{id:string,label:string,hint:string}>} processors
+   * @param {(id:string)=>void} onPick
+   */
+  setProcessors(processors, onPick) {
+    this._processors = processors || [];
+    this._onPickProcessor = onPick;
+    const menu = this.dom.consoleProcessMenu;
+    const btn = this.dom.consoleProcess;
+    if (!menu || !btn) return;
+
+    menu.textContent = '';
+    if (!this._processors.length) {
+      const empty = document.createElement('div');
+      empty.className = 'menu-item is-disabled';
+      empty.textContent = '当前语言没有可用处理器';
+      menu.appendChild(empty);
+      btn.disabled = true;
+      btn.title = '当前语言没有可用处理器';
+      return;
+    }
+
+    btn.disabled = false;
+    btn.title = `对当前文档做处理（${this._processors.length} 项）`;
+    for (const p of this._processors) {
+      const item = document.createElement('button');
+      item.className = 'menu-item';
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.dataset.processorId = p.id;
+      item.textContent = p.label;
+      if (p.hint) {
+        const hint = document.createElement('span');
+        hint.className = 'menu-hint';
+        hint.textContent = p.hint;
+        item.appendChild(hint);
+      }
+      item.addEventListener('click', () => {
+        this.closeProcessMenu();
+        this._onPickProcessor?.(p.id);
+      });
+      menu.appendChild(item);
+    }
+  }
+
+  get processMenuOpen() {
+    return !!this._processMenuOpen;
+  }
+
+  toggleProcessMenu() {
+    if (this._processMenuOpen) this.closeProcessMenu();
+    else this.openProcessMenu();
+  }
+
+  /**
+   * 打开菜单并定位到按钮左下方。
+   *
+   * 用 position:fixed + getBoundingClientRect：
+   * 面板本身在 flex 容器里且有 overflow，absolute 定位会被裁掉。
+   */
+  openProcessMenu() {
+    const menu = this.dom.consoleProcessMenu;
+    const btn = this.dom.consoleProcess;
+    if (!menu || !btn) return;
+    menu.hidden = false;
+    this._processMenuOpen = true;
+    btn.setAttribute('aria-expanded', 'true');
+
+    const r = btn.getBoundingClientRect();
+    // 向上弹还是向下弹：底部空间不够就往上，避免被窗口边缘切掉
+    menu.style.visibility = 'hidden';
+    const mh = menu.offsetHeight || 200;
+    const below = window.innerHeight - r.bottom;
+    menu.style.top = below < mh + 8 ? `${Math.max(4, r.top - mh - 4)}px` : `${r.bottom + 4}px`;
+    menu.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - 210))}px`;
+    menu.style.visibility = '';
+  }
+
+  closeProcessMenu() {
+    const menu = this.dom.consoleProcessMenu;
+    if (menu) menu.hidden = true;
+    this._processMenuOpen = false;
+    this.dom.consoleProcess?.setAttribute('aria-expanded', 'false');
+  }
+
   /* ---------------- 运行输出 ---------------- */
 
   /**
@@ -358,10 +450,37 @@ export class ConsolePanel {
 
     d.consoleClose?.addEventListener('click', () => this.toggle(false));
 
+    // 「处理」下拉：按钮开合 + 点击外部关闭 + Esc 关闭
+    d.consoleProcess?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleProcessMenu();
+    });
+    // 捕获阶段监听，确保菜单外的任何点击都能关掉它。
+    // 挂 document 而不是面板：菜单用 position:fixed 逃出了面板容器，
+    // 在面板内监听会漏掉点击页面其它区域的场景。
+    this._onDocClick = (e) => {
+      if (!this._processMenuOpen) return;
+      const menu = this.dom.consoleProcessMenu;
+      const btn = this.dom.consoleProcess;
+      if (menu && menu.contains(e.target)) return;
+      if (btn && btn.contains(e.target)) return;
+      this.closeProcessMenu();
+    };
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('click', this._onDocClick, true);
+    }
+
     // Esc 关闭：只在面板打开且焦点在面板内时处理，
     // 否则会和编辑器的 Esc（清选区/清查找）抢事件
     this.root.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this._open) {
+        // 菜单开着时 Esc 先关菜单，再按一次才关面板 ——
+        // 一次 Esc 同时干掉两层会让用户失去"我刚才在哪"的上下文
+        if (this._processMenuOpen) {
+          e.stopPropagation();
+          this.closeProcessMenu();
+          return;
+        }
         e.stopPropagation();
         this.toggle(false);
       }
