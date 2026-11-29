@@ -5,8 +5,10 @@
   "description": "照 Trae CN 编辑架构实现的最小文本编辑器，支持 Markdown / JSON",
   "type": "module",
   "scripts": {
-    "test": "node test/run-tests.js",
-    "serve": "node serve.js"
+    "test": "node test/run-tests.js && node test/find-panel.test.mjs",
+    "bench": "node bench/run-all.mjs && node bench/depth-bench.mjs",
+    "serve": "node serve.js",
+    "verify:bundle": "node tools/verify-bundle.mjs"
   },
   "supported": {
     "markdown": [".md", ".markdown", ".mdown", ".mkd"],
@@ -18,6 +20,7 @@
     "状态机语法高亮 + 三层标记合成",
     "代码补全（离线符号表 + 文档词频）",
     "查找高亮：选区文字全文标黄",
+    "查找替换（Ctrl+F / Ctrl+H）：区分大小写、整词、可整体撤销",
     "括号深度着色与配对",
     "语法错误诊断：波浪线 + 装订线红点 + 状态栏计数",
     "AI 选区改写（Ctrl+K）：diff 预览 + 可撤销",

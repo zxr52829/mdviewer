@@ -141,6 +141,88 @@ export function computeLineDepths(lines, languageId) {
 }
 
 /**
+ * 增量重算每行起始深度（接受整行数组的便利形式）。
+ *
+ * 为什么必须有这个：全文重算在每次击键时都要 split 全文再扫 N 行，
+ * 20000 行文件里单这一项就吃掉一帧预算。但括号深度是**前缀传递**的
+ * —— 只改第 100 行，1..99 行的起始深度一个都没变，只有从 100 行往后
+ * 可能变，且一旦某一行的起始深度回到旧值（深度重新收敛），后面全部不用动。
+ *
+ * 这不是"近似优化"：收敛判定用的就是旧表里的真值，结果与 computeLineDepths 完全一致
+ * （由 test/run-tests.js 的 300 组随机编辑对拍锁定）。
+ *
+ * 本函数只是 updateLineDepthsFrom 的数组适配层，不含独立逻辑 ——
+ * 两份实现会漂移，而这里的正确性依赖"只有一套收敛判定"。
+ *
+ * @param {number[]} prevDepths 上一次的深度表（会被原地改写并返回）
+ * @param {string[]} lines 当前全文行
+ * @param {string} languageId
+ * @param {number} fromLine 1-based，第一个可能变化的行
+ * @returns {number[]} 与 lines 等长的新深度表
+ */
+export function updateLineDepths(prevDepths, lines, languageId, fromLine) {
+  return updateLineDepthsFrom(prevDepths, (i) => lines[i], lines.length, languageId, fromLine);
+}
+
+/**
+ * 增量重算的通用内核：行内容按需取，不要求预先 split 全文。
+ *
+ * 为什么单独抽出来：编辑器里 getLines() 走的是全文 split，20000 行要
+ * 2.3ms，比扫描本身还不可忽视。调用方（editor-view）最终走的是
+ * PieceTree.getLineContent，按行取只碰改动点之后的少数行。
+ *
+ * @template {(i:number)=>string|undefined} GetLine
+ * @param {number[]} prevDepths
+ * @param {GetLine} getLine 0-based 行号 → 行文本
+ * @param {number} lineCount
+ * @param {string} languageId
+ * @param {number} fromLine 1-based
+ * @returns {number[]}
+ */
+export function updateLineDepthsFrom(prevDepths, getLine, lineCount, languageId, fromLine) {
+  const n = lineCount;
+  if (!n) return [];
+
+  // 旧表可用性判定必须是 O(1)。
+  //
+  // 曾经在这里遍历全表做 Number.isInteger 逐个校验，结果这条校验本身就是
+  // O(n)，把增量优化全部抵掉（20000 行白付 3ms）。正确做法是信任不变量：
+  // 本函数是深度表唯一的写入方，写入的永远是整数；null/长度不符两种情况
+  // 用 O(1) 判据覆盖即可，剩下的"表内空洞"只有外部代码直接篡改才会出现，
+  // 而那不属于需要防御的范围。
+  const usable = Array.isArray(prevDepths) && prevDepths.length === n;
+
+  const out = usable ? prevDepths : new Array(n);
+  if (!usable) {
+    let d = 0;
+    for (let i = 0; i < n; i++) {
+      out[i] = d;
+      d = scanLineBrackets(getLine(i) || '', languageId, d).endDepth;
+    }
+    return out;
+  }
+
+  const start = Math.max(1, Math.min(fromLine || 1, n));
+  // 起点深度只由「上一行的重新扫描结果」决定。绝不能直接取 out[start-2]
+  // 当已知值：它的行号没变，但内容可能已经不同。
+  let depth = 0;
+  if (start > 1) {
+    const prevStart = start - 2;
+    depth = scanLineBrackets(getLine(prevStart) || '', languageId, out[prevStart]).endDepth;
+  }
+
+  for (let i = start - 1; i < n; i++) {
+    // 收敛判定：本行起始深度与旧值相同 → 从这里往后前缀完全一致，可以收工。
+    // 比较必须在赋值之前。注意 out[i] 只用于比较，不能拿去当结果。
+    if (i > start - 1 && out[i] === depth) return out;
+
+    out[i] = depth;
+    depth = scanLineBrackets(getLine(i) || '', languageId, depth).endDepth;
+  }
+  return out;
+}
+
+/**
  * 找某位置所属的括号及其配对。
  * 对应 VS Code 的 matchBracket 命令（Ctrl+Shift+\）。
  *

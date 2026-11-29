@@ -4,60 +4,47 @@
  * 对照 Trae 的机制：它靠每个扩展 package.json 里 contributes.languages
  * 声明的 extensions 数组 + vscode-languagedetection 做兜底。
  * 这里退化成一张静态表 —— 我们只服务于少量文本格式，不需要动态插件。
+ *
+ * **唯一事实源是 shared/languages.json。** 这里不再手写映射：
+ *   - shared/languages.js 由 tools/gen-langtable.mjs 从该 JSON 生成（前端 import）
+ *   - desktop/langtable_gen.go 由同一脚本生成（Go 侧 openTargets）
+ *   - test/run-tests.js 校验 JSON / JS / Go 三者一致
+ *
+ * 为什么不让前端直接 import JSON：ES 模块的 JSON 导入需要 import assertion
+ * （`with { type: 'json' }`），旧 WebView2 内核与部分静态服务器不认，
+ * 生成 .js 模块是兼容性最稳的做法。
+ *
+ * 曾经的问题：白名单写在 desktop/main.go，语言映射写在这里，两处手写、
+ * 靠一行注释维持同步。结果白名单里的扩展名未必真有词法器，文件
+ * "能打开、能保存、永远无高亮无诊断"，用户只会觉得支持很差 ——
+ * 没有任何地方报错。
  */
 
-const EXT_MAP = {
-  md: 'markdown',
-  markdown: 'markdown',
-  mdown: 'markdown',
-  mkd: 'markdown',
-  json: 'json',
-  jsonc: 'jsonc',
-  json5: 'json5',
-  jsonl: 'jsonl',
-  js: 'javascript',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  ts: 'typescript',
-  jsx: 'javascript',
-  tsx: 'typescript',
-  py: 'python',
-  rs: 'rust',
-  go: 'go',
-  java: 'java',
-  c: 'c',
-  h: 'c',
-  cpp: 'cpp',
-  hpp: 'cpp',
-  cs: 'csharp',
-  php: 'php',
-  rb: 'ruby',
-  sh: 'shell',
-  bash: 'shell',
-  ps1: 'powershell',
-  yml: 'yaml',
-  yaml: 'yaml',
-  toml: 'toml',
-  ini: 'ini',
-  conf: 'ini',
-  css: 'css',
-  scss: 'scss',
-  less: 'less',
-  html: 'html',
-  htm: 'html',
-  xml: 'xml',
-  svg: 'xml',
-  sql: 'sql',
-  txt: 'plaintext',
-  log: 'plaintext',
-  csv: 'plaintext',
-};
+import LANGUAGE_TABLE from '../../shared/languages.js';
 
-/** 这些语言默认挂 md 实时预览（对应 Trae 的 customEditors 优先级 option） */
-export const PREVIEWABLE = new Set(['markdown']);
+const TABLE = LANGUAGE_TABLE.languages;
+
+/** 扩展名 → languageId（由 JSON 派生，不手写） */
+const EXT_MAP = (() => {
+  const map = Object.create(null);
+  for (const [languageId, def] of Object.entries(TABLE)) {
+    for (const ext of def.extensions || []) map[ext] = languageId;
+  }
+  return map;
+})();
+
+/** 这些语言默认挂 md 实时预览 */
+export const PREVIEWABLE = new Set(
+  Object.entries(TABLE).filter(([, d]) => d.previewable).map(([id]) => id),
+);
 
 /** 这些语言默认运行 JSON 结构校验 */
-export const VALIDATABLE = new Set(['json', 'jsonc', 'jsonl', 'json5']);
+export const VALIDATABLE = new Set(
+  Object.entries(TABLE).filter(([, d]) => d.validatable).map(([id]) => id),
+);
+
+/** 全部受支持的扩展名（供 Go 侧白名单派生与一致性测试使用） */
+export const SUPPORTED_EXTENSIONS = Object.freeze(Object.keys(EXT_MAP));
 
 export function languageFromPath(path) {
   if (!path) return 'plaintext';
@@ -75,16 +62,6 @@ export function basename(path) {
 }
 
 /** 人类可读的语言名，用于状态栏 */
-export const LANGUAGE_LABELS = {
-  markdown: 'Markdown',
-  json: 'JSON',
-  jsonc: 'JSON with Comments',
-  json5: 'JSON5',
-  jsonl: 'JSON Lines',
-  javascript: 'JavaScript',
-  typescript: 'TypeScript',
-  python: 'Python',
-  rust: 'Rust',
-  go: 'Go',
-  plaintext: 'Plain Text',
-};
+export const LANGUAGE_LABELS = Object.freeze(
+  Object.fromEntries(Object.entries(TABLE).map(([id, d]) => [id, d.label])),
+);

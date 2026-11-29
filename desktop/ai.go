@@ -215,6 +215,24 @@ func (s *server) handleAIRewrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 空改动守卫：模型原样返回选区时判失败，而不是回传一份"零变化的 diff"。
+	//
+	// 为什么必须有：系统提示词里已经禁止以"已经足够好""无需改动"为由跳过
+	// （见 callDeepSeek 的 systemPrompt），但提示词是软约束 —— 模型仍会
+	// 在指令与代码不匹配、或它判断无需改动时原样返回。此时前端会渲染一个
+	// 无差异的 diff 面板，用户点"应用"后：模型编辑一次、undo 栈多一条、
+	// 内容零变化。用户看到的是"点了没反应"，比报错更难排查。
+	//
+	// 比较用 TrimSpace 后全等：只差行尾空白也算没有实质改动，
+	// 那种情况下应用一次同样没有意义。
+	if outcome.NeedClarify == "" && strings.TrimSpace(outcome.Text) == strings.TrimSpace(req.Selected) {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error": "模型判定无需改动，已放弃应用。可以换个说法，或先手动改一处再试。",
+			"noop":  true,
+		})
+		return
+	}
+
 	resp := map[string]any{
 		"text":  outcome.Text,
 		"usage": outcome.Usage,

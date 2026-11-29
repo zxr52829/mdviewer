@@ -501,6 +501,90 @@ body {
 .editor-pane {
   flex: 1 1 auto;
   min-width: 180px;
+  /* 查找浮层用 absolute 贴右上角定位，这里必须是定位上下文。
+     缺了它浮层会相对更外层的 body 定位，滚动时飘出编辑区。 */
+  position: relative;
+}
+
+/* ---------------- 查找替换浮层 ---------------- */
+
+.find-bar {
+  position: absolute;
+  top: 8px;
+  right: 20px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--border, #3c3c3c);
+  border-radius: 4px;
+  background: var(--panel-bg, #252526);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+/* hidden 属性在 display:flex 的父级里会被覆盖，必须显式声明。
+   这一条是踩过的坑：不写的话 hidden 完全失效，浮层一直挂着。 */
+.find-bar[hidden] {
+  display: none;
+}
+
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.find-input {
+  width: 190px;
+  padding: 3px 6px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--fg, #ccc);
+  background: var(--input-bg, #1e1e1e);
+  border: 1px solid var(--border, #3c3c3c);
+  border-radius: 3px;
+  outline: none;
+}
+
+.find-input:focus {
+  border-color: var(--accent, #007fd4);
+}
+
+.find-count {
+  min-width: 46px;
+  font-size: 11px;
+  text-align: center;
+  color: var(--fg-dim, #8a8a8a);
+}
+
+.find-btn {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--fg, #ccc);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.find-btn:hover {
+  background: var(--hover-bg, #2a2d2e);
+}
+
+/* 开关型按钮（Aa / ab）的激活态。用 aria-pressed 而不是新增 class，
+   状态只有一个真相源，不会出现"样式说开着但 aria 说关着"。 */
+.find-btn[aria-pressed='true'] {
+  color: var(--accent-fg, #fff);
+  background: var(--accent, #007fd4);
+}
+
+.find-btn-text {
+  min-width: auto;
+  padding: 0 8px;
 }
 
 .editor-host {

@@ -55,6 +55,18 @@ xcopy /e /i /q /y "..\index.html" "web\index.html" >nul
 xcopy /e /i /q /y "..\styles.css" "web\styles.css" >nul
 xcopy /e /i /q /y "..\src" "web\src" >nul
 xcopy /e /i /q /y "..\samples" "web\samples" >nul
+REM shared/ 必须一起进 embed：registry.js 用 ../../shared/languages.js 引用它。
+REM 漏掉这步时 go build 仍然成功（embed 不看 import），运行时页面白屏。
+xcopy /e /i /q /y "..\shared" "web\shared" >nul
+
+REM 自检必须在编译前：embed 只要求目录存在，缺文件照样能 build 成功，
+REM 结果是 exe 里少功能而构建日志全绿（查找面板就这么丢过一次）。
+echo       校验构建产物完整性...
+node "%~dp0..\tools\verify-bundle.mjs" --root "%~dp0web"
+if errorlevel 1 (
+  echo [错误] 构建产物自检未通过，已中止
+  exit /b 1
+)
 
 echo [3/4] 静态检查...
 "%GOEXE%" vet -tags gui ./...
@@ -89,6 +101,15 @@ xcopy /e /i /q /y "..\index.html" "web\index.html" >nul
 xcopy /e /i /q /y "..\styles.css" "web\styles.css" >nul
 xcopy /e /i /q /y "..\src" "web\src" >nul
 xcopy /e /i /q /y "..\samples" "web\samples" >nul
+REM shared/ 必须一起进 embed：registry.js 用 ../../shared/languages.js 引用它。
+xcopy /e /i /q /y "..\shared" "web\shared" >nul
+
+echo       校验构建产物完整性...
+node "%~dp0..\tools\verify-bundle.mjs" --root "%~dp0web"
+if errorlevel 1 (
+  echo [错误] 构建产物自检未通过，已中止
+  exit /b 1
+)
 
 echo [2/3] 静态检查...
 "%GOEXE%" vet ./...

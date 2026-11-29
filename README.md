@@ -67,8 +67,16 @@ node serve.js          # http://127.0.0.1:5180
 ## 测试
 
 ```bash
-node test/run-tests.js # 186 项核心逻辑测试
+npm test                          # 338 + 20 项（见下）
+node test/run-tests.js            # 338 项：核心逻辑 + 自扫本仓库源码要求零诊断
+node test/find-panel.test.mjs     # 20 项：查找面板接线（DOM 桩，零依赖）
+npm run bench                     # 性能基线，改 core / find 后对比
 ```
+
+`run-tests.js` 里包含自扫：用 `extractSymbols` 扫本仓库全部 `.js`，
+要求零诊断。合成用例测不到自己想不到的语法，这一层不能省。
+
+已知边界与"明确不做"的功能见 `docs/KNOWN-LIMITS.md`。
 
 ## 分层
 

@@ -19,6 +19,8 @@ import { buildIndex, queryIndex, isIgnoredPath } from '../lang/workspace-index.j
 import { loadSettings, saveSettings, applySettings, defaultSettings, FONT_STACKS } from './settings.js';
 import { SettingsPanel } from './settings-panel.js';
 import { AiRewritePanel } from './ai-panel.js';
+import { FindPanel } from './find-panel.js';
+import { readCursorMemory, saveCursorMemory, clearCursorMemory } from './cursor-memory.js';
 import { makeResizer } from './resizer.js';
 
 const PREVIEW_DEBOUNCE_MS = 120;
@@ -71,6 +73,20 @@ export class App {
       },
       notify: (msg) => {
         this.dom.statusLeft.textContent = msg;
+      },
+    });
+
+    this.findPanel = new FindPanel(this.dom, {
+      getModel: () => this.model,
+      getView: () => this.view,
+      notify: (msg) => {
+        this.dom.statusLeft.textContent = msg;
+      },
+      // 替换改了 model 之后要做的收尾。不调的话：
+      // 行数、脏标记、诊断、预览全都停在替换前的状态。
+      onAfterEdit: () => {
+        this.view?.afterEdit();
+        this._onContentChanged();
       },
     });
   }
@@ -193,12 +209,22 @@ export class App {
         // 括号配色、查找高亮等视图侧开关不在 applyMetrics 里，
         // 必须显式再同步一次，否则恢复默认后开关状态仍是旧的。
         this.view.setFindHighlightEnabled(this.setting('editor.findHighlight') !== false);
+        this.view.setAutoClosingBrackets(this.setting('editor.autoClosingBrackets') !== false);
+        this.view.setAutoIndent(this.setting('editor.autoIndent') !== false);
         this.view.applyMetrics({
           bracketColorization: this.setting('editor.bracketPairColorization'),
         });
         this.view.relayout();
       }
       this.dom.statusLeft.textContent = '已恢复默认设置';
+    });
+
+    // 光标记忆独立于设置，需要单独一个清空入口：
+    // "恢复默认设置"不该顺手抹掉用户对各文件位置的记忆，
+    // 但用户确实需要一个"把这些自动积累的东西全清掉"的按钮。
+    this.dom.btnCursorMemoryClear?.addEventListener('click', () => {
+      clearCursorMemory();
+      this.dom.statusLeft.textContent = '已清空光标记忆';
     });
 
     // 遮罩点击关闭 / Esc 关闭
@@ -240,6 +266,14 @@ export class App {
     // 查找高亮开关：直接交给视图层处理
     if (id === 'editor.findHighlight') {
       this.view?.setFindHighlightEnabled(value);
+    }
+
+    // 编辑行为开关：setter 让改动立刻生效，不必重开文件
+    if (id === 'editor.autoClosingBrackets') {
+      this.view?.setAutoClosingBrackets(value);
+    }
+    if (id === 'editor.autoIndent') {
+      this.view?.setAutoIndent(value);
     }
 
     this.dom.statusLeft.textContent = '设置已应用';
@@ -306,6 +340,9 @@ export class App {
       fontFamily: FONT_STACKS[this.setting('editor.fontFamily')],
       tabSize: this.setting('editor.tabSize'),
       bracketColorization: this.setting('editor.bracketPairColorization'),
+      // 编辑行为开关：以前这两项从未传进来，等于设置面板上的开关是摆设
+      autoClosingBrackets: this.setting('editor.autoClosingBrackets') !== false,
+      autoIndent: this.setting('editor.autoIndent') !== false,
     });
 
     // 查找高亮开关：关掉时不扫描全文
@@ -327,6 +364,14 @@ export class App {
     this.dom.fileName.textContent = opts.displayName || basename(path);
     this.dom.fileName.title = path;
     this.dom.langLabel.textContent = LANGUAGE_LABELS[languageId] || languageId;
+
+    // 恢复上次离开这个文件时的光标位置。
+    // 必须放在 view 建好之后、首次渲染之前：setCursor 会触发 _ensureVisible，
+    // 早于布局调用算出的滚动量是错的，滚动位置会跳一下再回来。
+    if (this.setting('editor.restoreCursor') !== false) {
+      const saved = readCursorMemory(path);
+      if (saved) this.view.setCursor(saved.line, saved.column);
+    }
 
     this._configureSidePanel(languageId);
     // 分栏状态定稿后再重排：构造视图时面板还没打开，编辑器宽度是临时的，
@@ -656,6 +701,9 @@ export class App {
     // setValue、格式化、压缩、撤销重做、外部替换。
     // 视图侧的 afterEdit 只覆盖编辑热路径，两者都要有才不漏。
     this.view?._scheduleDiagnostics?.();
+    // 查找面板的命中列表同理：内容一变，偏移就全可能失效。
+    // 挂在这里而不是编辑热路径，才能覆盖撤销、格式化这些非键盘来源。
+    this.findPanel?.onDocumentChanged();
   }
 
   _schedulePreview() {
@@ -727,6 +775,22 @@ export class App {
     this._currentLine = pos?.line || 1;
     this._updateStatus();
     if (PREVIEWABLE.has(this.model?.languageId)) this._syncPreviewToCursor();
+    this._scheduleCursorMemory(pos);
+  }
+
+  /**
+   * 光标位置落盘，防抖 500ms。
+   *
+   * _onCursorMoved 每次方向键都触发，直接写 localStorage 会把主线程变成同步 IO，
+   * 按住方向键时肉眼可见地卡。防抖后只在停下来时写一次。
+   */
+  _scheduleCursorMemory(pos) {
+    if (this.setting('editor.restoreCursor') === false) return;
+    if (!pos || !this.filePath) return;
+    clearTimeout(this._cursorMemoryTimer);
+    this._cursorMemoryTimer = setTimeout(() => {
+      saveCursorMemory(this.filePath, pos);
+    }, 500);
   }
 
   /* ---------------- 工具栏 ---------------- */
@@ -785,6 +849,18 @@ export class App {
       if (!e.shiftKey && k === 'k') {
         e.preventDefault();
         this.openAiRewrite();
+      }
+      // Ctrl+F 查找 / Ctrl+H 替换。
+      // 浏览器原生查找在编辑器里是错的：它只认 DOM，而编辑器是虚拟滚动的，
+      // 不可见的行压根不在 DOM 里，原生查找会漏掉大半文件。
+      if (!e.shiftKey && k === 'f') {
+        e.preventDefault();
+        this.findPanel?.open();
+      }
+      if (!e.shiftKey && k === 'h') {
+        e.preventDefault();
+        this.findPanel?.open();
+        this.dom.replaceInput?.focus();
       }
     });
   }

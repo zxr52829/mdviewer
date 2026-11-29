@@ -24,7 +24,7 @@ a7c82cd  docs(mdviewer): 交接报告（上一版 NEXT.md）
 
 | 位置 | 用途 | HEAD |
 |---|---|---|
-| `F:\xmdsh-two` | 私有主开发库 | `73b5a24` |
+| 私有主开发库（本地） | 主开发 | 见 `git log` |
 | `github.com/zxr52829/mdviewer` | **公开镜像** | `3826f7b` |
 
 镜像 HEAD 每次同步都会变，**别信这张表，用 `git ls-remote` 查**。
@@ -32,13 +32,14 @@ a7c82cd  docs(mdviewer): 交接报告（上一版 NEXT.md）
 两边**独立历史**，改完要分别提交推送。移植方式整文件 `cp`：
 
 ```bash
-cd /f/xmdsh-two && rm -rf .sync && mkdir .sync && cd .sync
+# 在主库根目录下操作，用相对路径，避免把本机绝对路径写进文档
+cd <主库根目录> && rm -rf .sync && mkdir .sync && cd .sync
 git init -q -b main && git remote add origin https://github.com/zxr52829/mdviewer.git
 git fetch -q origin main && git reset -q --hard origin/main
 cp ../mdviewer/<改过的文件> <对应位置>
 node test/run-tests.js          # 先在镜像副本验一遍
 git add -A && git commit -m "..." && git push origin main
-cd /f/xmdsh-two && rm -rf .sync  # 必须删，否则 pre-push 自检会拦「根目录杂物」
+cd .. && rm -rf .sync  # 必须删，否则 pre-push 自检会拦「根目录杂物」
 ```
 
 `.sync/` 已写进 `.gitignore`，但 `scripts/selfcheck.mjs` 会拦根目录杂物，**推主库前必须删掉**。
@@ -197,14 +198,19 @@ Go 侧见上面「其它实测 bug」表最后一行。
 ## 构建
 
 ```bash
-cd /f/xmdsh-two/mdviewer/desktop
-export PATH="/f/xmdsh-two/.toolchain/go/bin:$PATH"
-export GOCACHE=/f/xmdsh-two/.toolchain/gocache
-export GOPATH=/f/xmdsh-two/.toolchain/gopath
+cd desktop
+# Go 工具链随仓库携带，放在主库根目录的 .toolchain/ 下
+export PATH="<主库根目录>/.toolchain/go/bin:$PATH"
+export GOCACHE=<主库根目录>/.toolchain/gocache
+export GOPATH=<主库根目录>/.toolchain/gopath
 export GOPROXY=https://goproxy.cn,direct
-rm -rf web && mkdir -p web && cp -r ../index.html ../styles.css ../src ../samples web/
+rm -rf web && mkdir -p web && cp -r ../index.html ../styles.css ../src ../shared ../samples web/
 go build -tags gui -trimpath -ldflags "-s -w -H windowsgui" -o mdviewer.exe .
 ```
+
+> 注意：`web/` 必须包含 `shared/`，`registry.js` 用 `../../shared/languages.js` 引用语言表。
+> 漏掉时 `go build` 照样成功，运行时页面白屏。`desktop/build.bat` 与
+> `tools/verify-bundle.mjs` 会拦住这种情况。
 
 `go vet` 会报 `tray_windows.go:401` 的 unsafe.Pointer 警告 —— **既有代码，不是本次引入的，我没动**。
 
@@ -223,7 +229,7 @@ go build -tags gui -trimpath -ldflags "-s -w -H windowsgui" -o mdviewer.exe .
 
 ## 工作守则（本仓强制）
 
-- **除工作区外一个字节都不许动**，全部落 `F:\xmdsh-two`
+- **所有写盘只落在主库工作区内**，不碰系统目录与其他盘的项目
 - 破坏性操作先备份（`scripts/backup.ps1 -Name "..."` 压 7z 到 `.system-backup/archives/`）
 - 交付件修改前先 `read`，`write` 前必须先 `read`
 - 跑不了的验证要明说，结论无证据写 `unknown`，不写「大概」

@@ -8,7 +8,7 @@ import { TextModel } from '../src/core/text-model.js';
 import { tokenizeLine, renderLineHtml } from '../src/lang/highlighter.js';
 import * as json from '../src/lang/json-service.js';
 import { renderMarkdown } from '../src/preview/markdown-renderer.js';
-import { languageFromPath } from '../src/lang/registry.js';
+import { languageFromPath, SUPPORTED_EXTENSIONS } from '../src/lang/registry.js';
 import {
   collectDiagnostics,
   countDiagnostics,
@@ -16,6 +16,8 @@ import {
 } from '../src/lang/diagnostics.js';
 import { diffLines, diffStats, onlyTrailingBlankChange } from '../src/app/line-diff.js';
 import { extractSymbols, buildIndex, queryIndex, isIgnoredPath } from '../src/lang/workspace-index.js';
+import { replaceAll, replaceOne, nextMatch, prevMatch } from '../src/lang/find-replace.js';
+import { computeLineDepths, updateLineDepths, updateLineDepthsFrom } from '../src/lang/brackets.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join as joinPath, extname } from 'node:path';
 
@@ -126,6 +128,24 @@ function eq(name, actual, expected) {
   ok('编辑后变脏', m4.isDirty === true);
   m4.undo();
   ok('撤销回原版后不脏', m4.isDirty === false);
+
+  // undo 栈溢出必须如实记账，不能静默丢历史
+  const m5 = new TextModel('');
+  ok('初始未截断', m5.undoTruncated === false);
+  for (let i = 0; i < 250; i++) {
+    // 每步都在位置 0 插入：位置不衔接，合并条件 top.offset + len === change.offset
+    // 永不成立，因此每次都产生独立记录，才能压到栈上限。
+    m5.edit(0, 0, 'z');
+  }
+  ok('超额后标记为已截断', m5.undoTruncated === true);
+  eq('丢弃步数 = 总步数 - 栈上限', m5.droppedUndoCount, 250 - 200);
+
+  // 合并链自身有寿命上限：即使连续打字，单条也不能无限变长
+  const m6 = new TextModel('');
+  for (let i = 0; i < 5; i++) m6.edit(i, 0, 'a');
+  const beforeUndo = m6.getValue();
+  m6.undo();
+  ok('短链仍合并为一次', m6.getValue() === '' && beforeUndo === 'aaaaa');
 }
 
 /* ================= 高亮器 ================= */
@@ -1007,6 +1027,387 @@ function eq(name, actual, expected) {
     const text = '// 注释\n/* 多行\n注释 */\nexport function afterComments() {}';
     const s = extractSymbols(text, 'javascript').find((x) => x.name === 'afterComments');
     ok('剥注释后行号仍准确', s && s.line === 4, JSON.stringify(s));
+  }
+}
+
+/* ================= 查找替换 ================= */
+
+{
+  // 基本替换
+  const r1 = replaceAll('foo bar foo', 'foo', 'X');
+  eq('全部替换', r1.text, 'X bar X');
+  eq('替换计数', r1.replaced, 2);
+  ok('未触上限不报截断', r1.truncated === false);
+
+  // 替换文本含查找词时不能无限膨胀：
+  // 反向拼接只处理原命中区间，插入的新文本不参与后续匹配
+  const r2 = replaceAll('aaa', 'a', 'aa');
+  eq('替换词含查找词不递归膨胀', r2.text, 'aaaaaa');
+  eq('计数以原命中为准', r2.replaced, 3);
+
+  // 大小写
+  eq('默认忽略大小写', replaceAll('Foo foo FOO', 'foo', 'x').text, 'x x x');
+  eq(
+    '区分大小写时只换精确匹配',
+    replaceAll('Foo foo FOO', 'foo', 'x', { caseSensitive: true }).text,
+    'Foo x FOO'
+  );
+
+  // 整词匹配
+  eq(
+    '整词只换完整词',
+    replaceAll('cat category cat', 'cat', 'dog', { wholeWord: true }).text,
+    'dog category dog'
+  );
+
+  // 中文与 ASCII 相邻：按本项目的既定契约，中文不算分隔符，故非整词。
+  // 这条是 5ac4e07 定下的，不是实现细节——整词匹配宁可少报：
+  // 判错成整词会让"替换全部"误伤嵌在中文里的片段，判成非整词只是少替换。
+  eq(
+    '中文相邻时为非整词',
+    replaceAll('中文cat中文', 'cat', 'X', { wholeWord: true }).text,
+    '中文cat中文'
+  );
+  eq(
+    '整词在纯 ASCII 边界内命中',
+    replaceAll('a cat b', 'cat', 'X', { wholeWord: true }).text,
+    'a X b'
+  );
+
+  // 无命中
+  const r3 = replaceAll('abc', 'zzz', 'y');
+  eq('无命中时原文不变', r3.text, 'abc');
+  eq('无命中计数为 0', r3.replaced, 0);
+
+  // 空查找词必须原样返回，不能把零宽匹配插满全文
+  const r4 = replaceAll('abc', '', 'X');
+  eq('空查找词不替换', r4.text, 'abc');
+
+  // 上限截断必须报出来
+  const many = 'a'.repeat(10);
+  const r5 = replaceAll(many, 'a', 'b', { limit: 3 });
+  eq('触上限时只换前 3 处', r5.replaced, 3);
+  eq('触上限时留下未换部分', r5.text, 'bbbaaaaaaa');
+  ok('触上限标记截断', r5.truncated === true);
+
+  // 单处替换
+  const r6 = replaceOne('hello world', 0, 5, 'bye');
+  eq('单处替换', r6.text, 'bye world');
+  eq('单处替换计数', r6.replaced, 1);
+  eq('越界区间不替换', replaceOne('abc', 2, 99, 'X').replaced, 0);
+  eq('倒置区间不替换', replaceOne('abc', 2, 1, 'X').replaced, 0);
+
+  // 下一个 / 上一个
+  const ms = [
+    { start: 0, end: 3 },
+    { start: 10, end: 13 },
+    { start: 20, end: 23 },
+  ];
+  const n1 = nextMatch(ms, 0);
+  ok('从 0 起找到第一个', n1 && n1.start === 0 && n1.wrapped === false);
+  const n2 = nextMatch(ms, 3);
+  ok('跳过已过的命中', n2 && n2.start === 10);
+  const n3 = nextMatch(ms, 99);
+  ok('越过末尾回绕', n3 && n3.start === 0 && n3.wrapped === true);
+
+  const p1 = prevMatch(ms, 25);
+  ok('向前找到最后一个', p1 && p1.start === 20 && p1.wrapped === false);
+  const p2 = prevMatch(ms, 0);
+  ok('越过开头回绕', p2 && p2.start === 20 && p2.wrapped === true);
+  ok('空列表返回 null', nextMatch([], 0) === null && prevMatch([], 0) === null);
+
+  // 性能护栏：大文档 + 大量命中时，替换全部必须是线性拼接而非逐个重建整串。
+  //
+  // 为什么把性能写成断言：这里曾用"从后往前逐个 substring 拼接"实现，
+  // 复杂度 O(命中数 × 全文长度)，2000 处命中要 632ms（见 bench/replace-profile.mjs）。
+  // 改成单次 parts.join 后是 1.5ms，快 400 倍。行为完全一致，
+  // 所以功能测试一条都抓不到这个退化——只有时间能抓。
+  //
+  // 阈值取 200ms：正常实现个位数 ms，退化实现是数百 ms，
+  // 之间隔着两个数量级，不会因为机器慢而误报。
+  {
+    // 命中数（5000）故意超过 2000 上限：同时验证三件事——
+    // 结果正确、truncated 如实报出、且没有退化成 O(命中数×长度)。
+    const line = 'const x = compute(alpha, beta); // 注释\n';
+    const big = line.repeat(5000); // ~19 万字符，5000 处命中
+    const t0 = process.hrtime.bigint();
+    const res = replaceAll(big, 'alpha', 'OMEGA');
+    const costMs = Number(process.hrtime.bigint() - t0) / 1e6;
+
+    ok('触上限时替换数等于上限', res.replaced === 2000, `实际 ${res.replaced}`);
+    ok('触上限时必须报 truncated', res.truncated === true);
+    ok('替换成功写入', res.text.includes('OMEGA'));
+    ok(
+      `大文档替换耗时 ${costMs.toFixed(1)}ms < 200ms（防 O(命中数×长度) 退化）`,
+      costMs < 200,
+      `实际 ${costMs.toFixed(1)}ms`
+    );
+
+    // 未触上限时应报 truncated: false ——这条曾经是 bug：
+    // 不传 limit 时永远返回 false，大量命中会被谎报成"全部替换完成"。
+    const few = replaceAll('foo foo foo', 'foo', 'X');
+    ok('未触上限报 truncated: false', few.truncated === false);
+    ok('未触上限替换数正确', few.replaced === 3);
+  }
+}
+
+/* ================= 增量括号深度 =================
+ *
+ * 这是击键热路径的正确性保证：updateLineDepths 必须与全文重算
+ * computeLineDepths 逐行完全一致，任何偏差都会让后续行括号着色错位。
+ * 用随机编辑序列做等价性对拍，比手写几个样例可靠得多。
+ */
+
+{
+  const rand = (() => {
+    // 固定种子的线性同余，保证失败可复现
+    let s = 20261129;
+    return () => {
+      s = (s * 1103515245 + 12345) & 0x7fffffff;
+      return s / 0x7fffffff;
+    };
+  })();
+
+  const ALPHABET = ['{', '}', '[', ']', '(', ')', 'a', ' ', '"', '\n', '/', '*'];
+
+  // 单点替换/插入/删除后，增量结果必须等于全文重算
+  let mismatch = null;
+  for (let trial = 0; trial < 300 && !mismatch; trial++) {
+    const len = 1 + Math.floor(rand() * 40);
+    let doc = '';
+    for (let i = 0; i < len; i++) doc += ALPHABET[Math.floor(rand() * ALPHABET.length)];
+
+    const lines = doc.split(/\r\n|\r|\n/);
+    const before = computeLineDepths(lines, 'json');
+
+    const offset = Math.floor(rand() * (doc.length + 1));
+    const delCount = Math.floor(rand() * Math.min(4, doc.length - offset + 1));
+    const insertLen = Math.floor(rand() * 4);
+    let insert = '';
+    for (let i = 0; i < insertLen; i++) insert += ALPHABET[Math.floor(rand() * ALPHABET.length)];
+
+    const nextDoc = doc.slice(0, offset) + insert + doc.slice(offset + delCount);
+    const nextLines = nextDoc.split(/\r\n|\r|\n/);
+    const full = computeLineDepths(nextLines, 'json');
+
+    // 1-based 行：改动起点所在行
+    let lineNo = 1;
+    let acc = 0;
+    for (let i = 0; i < nextLines.length; i++) {
+      if (acc + nextLines[i].length + 1 > offset) { lineNo = i + 1; break; }
+      acc += nextLines[i].length + 1;
+      lineNo = i + 1;
+    }
+    lineNo = Math.max(1, Math.min(lineNo, nextLines.length));
+
+    const inc = updateLineDepths(before.slice(), nextLines, 'json', lineNo);
+    if (JSON.stringify(inc) !== JSON.stringify(full)) {
+      mismatch = { doc, nextDoc, lineNo, inc, full };
+    }
+  }
+  ok(
+    '增量深度与全文重算逐行一致（300 组随机编辑）',
+    !mismatch,
+    mismatch
+      ? `doc=${JSON.stringify(mismatch.doc)} next=${JSON.stringify(mismatch.nextDoc)} from=${mismatch.lineNo}
+         增量=${JSON.stringify(mismatch.inc)} 全量=${JSON.stringify(mismatch.full)}`
+      : ''
+  );
+
+  // 收敛性：改动点之后深度没变时应提前收工，结果仍与全量一致
+  {
+    const before = computeLineDepths(['x', 'y', 'z'], 'json');
+    const inc = updateLineDepths(before, ['a', 'y', 'z'], 'json', 1);
+    eq('无括号改动时深度表保持不变', inc, [0, 0, 0]);
+  }
+
+  // 深度确实变化的场景：插入一个 {
+  {
+    const before = computeLineDepths(['a', 'b', 'c'], 'json');
+    const inc = updateLineDepths(before, ['{', 'b', 'c'], 'json', 1);
+    eq('插入开括号后后续行深度递增', inc, [0, 1, 1]);
+    eq('与全文重算一致', inc, computeLineDepths(['{', 'b', 'c'], 'json'));
+  }
+
+  // 行数减少：删掉末尾行后长度对齐
+  {
+    const before = computeLineDepths(['{', 'a', '}', 'b'], 'json');
+    const inc = updateLineDepths(before, ['{', 'a'], 'json', 3);
+    eq('行数减少时深度表长度对齐', inc.length, 2);
+    eq('行数减少时结果与全量一致', inc, computeLineDepths(['{', 'a'], 'json'));
+  }
+
+  // 按行回调版本必须与数组版本完全等价（editor-view 走的是这一条）
+  {
+    let same = true;
+    for (let trial = 0; trial < 200 && same; trial++) {
+      const len = 1 + Math.floor(rand() * 30);
+      const lines = [];
+      for (let i = 0; i < len; i++) {
+        let s = '';
+        const w = 1 + Math.floor(rand() * 6);
+        for (let k = 0; k < w; k++) s += ALPHABET[Math.floor(rand() * ALPHABET.length)];
+        lines.push(s);
+      }
+      const before = computeLineDepths(lines, 'json');
+      const mutated = lines.slice();
+      const at = Math.floor(rand() * mutated.length);
+      mutated[at] = mutated[at] + '}';
+      const from = at + 1;
+
+      const viaArray = updateLineDepths(before.slice(), mutated, 'json', from);
+      const viaGetter = updateLineDepthsFrom(before.slice(), (i) => mutated[i], mutated.length, 'json', from);
+      const full = computeLineDepths(mutated, 'json');
+      if (JSON.stringify(viaGetter) !== JSON.stringify(viaArray) ||
+          JSON.stringify(viaGetter) !== JSON.stringify(full)) {
+        same = false;
+      }
+    }
+    ok('按行回调版本与数组版本、全量三者一致（200 组）', same);
+  }
+
+  // 旧表不可用时的回退：必须是全量结果，不能猜
+  {
+    const lines = ['{', 'a', '}'];
+    eq('旧表为 null 时回退全量', updateLineDepths(null, lines, 'json', 2),
+      computeLineDepths(lines, 'json'));
+    eq('旧表长度不符时回退全量', updateLineDepths([9], lines, 'json', 2),
+      computeLineDepths(lines, 'json'));
+  }
+
+  // 不变量：深度表是连续整数数组，长度恒等于行数。
+  // 这条不变量让 updateLineDepthsFrom 的可用性校验可以保持 O(1)——
+  // 曾经在这里逐项 Number.isInteger 校验，20000 行白付 3ms，把整个
+  // 增量优化抵掉。下面这条断言锁住"结果总是合法表"，从而使 O(1) 校验成立。
+  {
+    let legal = true;
+    for (let trial = 0; trial < 100 && legal; trial++) {
+      const lines = [];
+      const len = 1 + Math.floor(rand() * 20);
+      for (let i = 0; i < len; i++) lines.push(ALPHABET[Math.floor(rand() * ALPHABET.length)]);
+      const table = updateLineDepthsFrom(null, (i) => lines[i], lines.length, 'json', 1);
+      if (table.length !== lines.length) legal = false;
+      for (const v of table) if (!Number.isInteger(v)) legal = false;
+    }
+    ok('深度表恒为等长整数数组（不变量，护住 O(1) 校验）', legal);
+  }
+
+  // 性能护栏：增量在"末尾编辑"（真实高频场景）不得退化为全量。
+  // 这条不是精度断言，是防回归——有人再往热路径里加 O(n) 校验会立刻亮红。
+  {
+    const N = 20000;
+    const lines = [];
+    for (let i = 0; i < N; i++) lines.push(i % 7 === 0 ? '{' : '  x,');
+    const full = computeLineDepths(lines, 'json');
+    const getLine = (i) => lines[i];
+
+    const t0 = process.hrtime.bigint();
+    for (let k = 0; k < 50; k++) updateLineDepthsFrom(full.slice(), getLine, N, 'json', N);
+    const incMs = Number(process.hrtime.bigint() - t0) / 1e6 / 50;
+
+    const t1 = process.hrtime.bigint();
+    for (let k = 0; k < 50; k++) computeLineDepths(lines, 'json');
+    const fullMs = Number(process.hrtime.bigint() - t1) / 1e6 / 50;
+
+    ok(
+      `末尾编辑增量快于全量（${incMs.toFixed(3)}ms vs ${fullMs.toFixed(3)}ms）`,
+      incMs < fullMs * 0.5,
+      `增量 ${incMs.toFixed(3)}ms，全量 ${fullMs.toFixed(3)}ms`
+    );
+  }
+}
+
+/* ================= 语言表一致性 =================
+ *
+ * shared/languages.json 是唯一事实源。这条用例锁住三件事：
+ *   1. 前端 registry 的扩展名集合 == JSON 里的扩展名集合
+ *   2. Go 侧 langtable_gen.go 的扩展名集合 == JSON 里的扩展名集合
+ *   3. 每个非 plaintext 的 languageId 都必须有词法器
+ *
+ * 第 3 条是关键：没有它，"白名单收录了但没有词法器"的扩展名会静默通过，
+ * 表现为能打开能保存却永远无高亮无诊断 —— 项目历史上就这么丢过功能。
+ */
+
+{
+  const langJson = JSON.parse(readFileSync(
+    joinPath(process.cwd(), 'shared', 'languages.json'), 'utf8'));
+
+  const fromJson = new Set();
+  const langIds = [];
+  for (const [id, def] of Object.entries(langJson.languages)) {
+    langIds.push(id);
+    for (const e of def.extensions || []) fromJson.add(e);
+  }
+
+  // 1. 前端 registry
+  const fromRegistry = new Set(SUPPORTED_EXTENSIONS);
+  eq('registry 扩展名数量与 languages.json 一致',
+    fromRegistry.size, fromJson.size);
+  {
+    const missing = [...fromJson].filter((e) => !fromRegistry.has(e));
+    const extra = [...fromRegistry].filter((e) => !fromJson.has(e));
+    ok('registry 扩展名集合与 languages.json 完全一致',
+      missing.length === 0 && extra.length === 0,
+      `缺失 ${missing.join(',') || '无'}；多出 ${extra.join(',') || '无'}`);
+  }
+
+  // 2. Go 侧生成表
+  {
+    const goSrc = readFileSync(
+      joinPath(process.cwd(), 'desktop', 'langtable_gen.go'), 'utf8');
+    const fromGo = new Set();
+    const re = /"\.([a-z0-9]+)":\s*"/g;
+    let m;
+    while ((m = re.exec(goSrc))) fromGo.add(m[1]);
+    const missing = [...fromJson].filter((e) => !fromGo.has(e));
+    const extra = [...fromGo].filter((e) => !fromJson.has(e));
+    ok('Go 侧 langtable_gen.go 与 languages.json 完全一致',
+      missing.length === 0 && extra.length === 0,
+      `缺失 ${missing.join(',') || '无'}；多出 ${extra.join(',') || '无'}（重跑 node tools/gen-langtable.mjs）`);
+  }
+
+  // 3. 每个非 plaintext 语言都必须真的能产出 token
+  //    用一个该语言必然有内容的样本，避免"样本不适配语言"造成假阴性。
+  {
+    const SAMPLES = {
+      markdown: '# 标题\n',
+      json: '{"a":1}',
+      jsonc: '{"a":1}',
+      json5: '{"a":1}',
+      jsonl: '{"a":1}',
+      javascript: 'const x = 1;',
+      typescript: 'const x: number = 1;',
+      python: 'def f(): pass',
+      rust: 'fn main() {}',
+      go: 'package main',
+      java: 'class A {}',
+      c: 'int main() {}',
+      cpp: 'int main() {}',
+      csharp: 'class A {}',
+      php: '<?php echo 1;',
+      ruby: 'def f; end',
+      shell: '# comment',
+      powershell: '# comment',
+      yaml: 'k: v',
+      toml: 'k = 1',
+      ini: 'k = 1',
+      css: 'body { color: red; }',
+      scss: 'body { color: red; }',
+      less: 'body { color: red; }',
+      html: '<div>',
+      xml: '<root>',
+      sql: 'SELECT 1',
+    };
+    const dead = [];
+    for (const id of langIds) {
+      if (id === 'plaintext') continue;
+      const sample = SAMPLES[id];
+      if (sample === undefined) { dead.push(`${id}(无样本)`); continue; }
+      const toks = tokenizeLine(sample, id);
+      if (!toks.length) dead.push(id);
+    }
+    ok('每个非 plaintext 语言都能产出 token（无静默失效语言）',
+      dead.length === 0, `无输出的语言：${dead.join(', ')}`);
   }
 }
 

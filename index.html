@@ -63,6 +63,24 @@
     <div id="resizerLeft" class="resizer resizer-v" role="separator" aria-orientation="vertical" title="拖动调整宽度，双击恢复"></div>
 
     <div id="editorPane" class="editor-pane">
+      <!-- 查找替换浮层。放在 editorPane 内而非 window 级：
+           它要贴着编辑区右上角定位，且随编辑区宽度变化。 -->
+      <div id="findBar" class="find-bar" hidden>
+        <div class="find-row">
+          <input id="findInput" class="find-input" type="text" placeholder="查找" spellcheck="false" />
+          <span id="findCount" class="find-count">0/0</span>
+          <button id="findPrev" class="find-btn" title="上一个 (Shift+Enter)">↑</button>
+          <button id="findNext" class="find-btn" title="下一个 (Enter)">↓</button>
+          <button id="findCase" class="find-btn" title="区分大小写">Aa</button>
+          <button id="findWord" class="find-btn" title="整词匹配">ab</button>
+          <button id="findClose" class="find-btn" title="关闭 (Esc)">×</button>
+        </div>
+        <div class="find-row">
+          <input id="replaceInput" class="find-input" type="text" placeholder="替换为" spellcheck="false" />
+          <button id="replaceOne" class="find-btn find-btn-text" title="替换当前命中">替换</button>
+          <button id="replaceAll" class="find-btn find-btn-text" title="替换全部 (Ctrl+Alt+Enter)">全部</button>
+        </div>
+      </div>
       <div id="editorRoot" class="editor-host"></div>
     </div>
 
@@ -95,6 +113,7 @@
       <div class="settings-head">
         <h2>设置</h2>
         <div class="settings-head-actions">
+          <button id="btnCursorMemoryClear" class="btn" title="清空对各文件光标位置的记忆">清空光标记忆</button>
           <button id="btnSettingsReset" class="btn" title="恢复默认">恢复默认</button>
           <button id="btnSettingsClose" class="btn" title="关闭 (Esc)">关闭</button>
         </div>

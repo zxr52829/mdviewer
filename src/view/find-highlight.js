@@ -10,17 +10,29 @@
  * 搜索本身是纯函数，可独立测试。
  */
 
-const MAX_HIGHLIGHTS = 2000; // 上限，避免超大文件逐字符命中时拖垮渲染
+/**
+ * 命中数上限，避免超大文件逐字符命中时拖垮渲染。
+ *
+ * 导出而非内部常量：find-replace.js 必须知道"实际生效的上限是多少"
+ * 才能正确判断是否被截断。写死两份 2000 会在某天只改一处时静默失配，
+ * 表现为"替换说全部完成，实际漏了一半"。
+ */
+export const MAX_MATCHES = 2000;
 
 /**
  * 默认词分隔符。取自 VS Code / Trae 的 editor.wordSeparators 默认值。
- * 整词匹配必须以此判定，不能用 /\w/：
- * \w 含下划线与 ASCII 字母数字，中文既不属于 \w 也不属于分隔符，
- * 用 \w 会把「中文相邻的 ASCII 词」判成非整词，与编辑器行为不符。
+ *
+ * 为什么不用 /\W/ 判定：\w 只含 [A-Za-z0-9_]，CJK 字符不属于 \w，
+ * 所以 /\W/ 会把中文当成“分隔符”，让「中文cat中文」里的 cat 命中整词匹配。
+ * 本实现的选择相反——**中文不算分隔符**，故上面那个 cat 不是整词。
+ *
+ * 这个方向是刻意的：整词匹配宁可少报。判错成整词会让「替换全部」误伤
+ * 嵌在中文标识符里的片段；判成非整词最多是用户改用非整词模式。
+ * 行为由 test/run-tests.js 的「中文相邻非整词」锁定，改动前先读那条断言。
  */
 const WORD_SEPARATORS = "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?";
 
-/** 该字符是否为词分隔符（空白同样视为分隔） */
+/** 该字符是否为词分隔符（空白视为分隔；CJK 不算，见上） */
 function isSeparator(ch) {
   if (!ch) return true;
   if (/\s/.test(ch)) return true;
@@ -36,7 +48,7 @@ function isSeparator(ch) {
  * @returns {Array<{start:number,end:number}>} 按位置升序
  */
 export function findAllMatches(text, needle, opts = {}) {
-  const { caseSensitive = false, wholeWord = false, limit = MAX_HIGHLIGHTS } = opts;
+  const { caseSensitive = false, wholeWord = false, limit = MAX_MATCHES } = opts;
   if (!needle) return [];
 
   const haystack = caseSensitive ? text : text.toLowerCase();

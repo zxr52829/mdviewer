@@ -16,6 +16,39 @@ const state = {
   ready: null,
 };
 
+/**
+ * 会话令牌：由 Go 宿主注入到 index.html 的 <meta name="mdv-token">。
+ *
+ * 为什么不是 cookie：cookie 会随请求自动发送，"自动携带"正是 CSRF 的成因。
+ * 这里由前端显式读 meta 再显式加头，等价于"这个页面证明自己是被本服务加载的"。
+ *
+ * 静态模式下没有这段 meta，读不到就是空串 —— 此时所有 /api/* 调用本来也
+ * 走不到（backendMode 判定会先挡住），不需要额外分支。
+ */
+const TOKEN_HEADER = 'X-Mdv-Token';
+
+function apiToken() {
+  const el = document.querySelector('meta[name="mdv-token"]');
+  return el ? el.getAttribute('content') || '' : '';
+}
+
+/** 统一给 /api/* 请求补令牌头 */
+function authHeaders(extra) {
+  const h = Object.assign({}, extra || {});
+  const t = apiToken();
+  if (t) h[TOKEN_HEADER] = t;
+  return h;
+}
+
+/**
+ * 静态模式下前端侧的读取上限。
+ *
+ * exe 模式由 Go 宿主在 st.Size() 处拦 32MB，前端不需要重复设限——重复就是两处
+ * 阈值要同步改，迟早漂移。静态模式没有服务端，只能在这里判。
+ * 取 2MB 而非 32MB：静态模式是调试前端用的，本来也不该喂大文件。
+ */
+const MAX_STATIC_BYTES = 2 * 1024 * 1024;
+
 /** 探测后端能力，结果缓存。多次调用只发一次请求。 */
 export function detectBackend() {
   if (state.ready) return state.ready;
@@ -50,7 +83,7 @@ export function backendRoot() {
 }
 
 async function getJSON(url) {
-  const res = await fetch(url, { cache: 'no-store' });
+  const res = await fetch(url, { cache: 'no-store', headers: authHeaders() });
   const text = await res.text();
   let data = null;
   try {
@@ -80,7 +113,21 @@ export async function readFile(path) {
   // 静态模式：路径相对站点根
   const res = await fetch(path, { cache: 'no-store' });
   if (!res.ok) throw new Error(`打开失败 ${res.status}：${path}`);
+
+  // 静态模式没有服务端闸门（exe 模式由 Go 侧 32MB 拦截），
+  // 这里必须自己判。pieces 表按"百万字符以内"设计，2MB 已远超此前提。
+  const declared = Number(res.headers.get('content-length') || 0);
+  if (declared > MAX_STATIC_BYTES) {
+    throw new Error(
+      `文件 ${(declared / 1048576).toFixed(1)}MB，超过静态模式 2MB 上限（见 docs/KNOWN-LIMITS.md）`
+    );
+  }
   const content = await res.text();
+  if (content.length > MAX_STATIC_BYTES) {
+    throw new Error(
+      `文件 ${(content.length / 1048576).toFixed(1)}MB，超过静态模式 2MB 上限（见 docs/KNOWN-LIMITS.md）`
+    );
+  }
   const name = decodeURIComponent(path.substring(path.lastIndexOf('/') + 1));
   return { content, name, path };
 }
@@ -97,7 +144,7 @@ export async function saveFile(path, content) {
   if (state.mode === 'exe') {
     const res = await fetch('/api/save', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ path, content }),
     });
     const text = await res.text();
@@ -164,7 +211,7 @@ export async function setRoot(path) {
   }
   const res = await fetch('/api/root', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ path }),
   });
   const text = await res.text();
@@ -191,7 +238,7 @@ export async function createFile(path, content = '') {
   }
   const res = await fetch('/api/create', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ path, content }),
   });
   const text = await res.text();
@@ -233,7 +280,7 @@ export async function aiSaveKey(apiKey) {
   if (state.mode !== 'exe') throw new Error('静态模式无法保存 key（需要 exe 后端代理）');
   const res = await fetch('/api/ai/key', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ apiKey }),
   });
   const text = await res.text();
@@ -262,7 +309,7 @@ export async function aiRewrite(payload) {
   }
   const res = await fetch('/api/ai/rewrite', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   });
   const text = await res.text();

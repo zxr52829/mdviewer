@@ -35,6 +35,7 @@ async function boot() {
     btnSettings: document.getElementById('btnSettings'),
     btnSettingsClose: document.getElementById('btnSettingsClose'),
     btnSettingsReset: document.getElementById('btnSettingsReset'),
+    btnCursorMemoryClear: document.getElementById('btnCursorMemoryClear'),
     settingsOverlay: document.getElementById('settingsOverlay'),
     settingsBody: document.getElementById('settingsBody'),
     fileTree: document.getElementById('fileTree'),
@@ -42,6 +43,18 @@ async function boot() {
     rootPath: document.getElementById('rootPath'),
     resizerLeft: document.getElementById('resizerLeft'),
     resizerRight: document.getElementById('resizerRight'),
+    // 查找替换浮层
+    findBar: document.getElementById('findBar'),
+    findInput: document.getElementById('findInput'),
+    findCount: document.getElementById('findCount'),
+    findPrev: document.getElementById('findPrev'),
+    findNext: document.getElementById('findNext'),
+    findCase: document.getElementById('findCase'),
+    findWord: document.getElementById('findWord'),
+    findClose: document.getElementById('findClose'),
+    replaceInput: document.getElementById('replaceInput'),
+    replaceOne: document.getElementById('replaceOne'),
+    replaceAll: document.getElementById('replaceAll'),
   };
 
   // 先探测后端能力，决定状态栏与按钮可用性

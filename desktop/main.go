@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,18 +39,22 @@ const (
 )
 
 // openTargets 是允许通过「打开文件」接口访问的扩展名。
-// 与前端 registry.js 的映射保持一致：这里只是白名单，真正的语言判定在前端。
-var openTargets = map[string]bool{
-	".md": true, ".markdown": true, ".mdown": true, ".mkd": true,
-	".json": true, ".jsonc": true, ".json5": true, ".jsonl": true,
-	".txt": true, ".log": true, ".csv": true,
-	".js": true, ".mjs": true, ".cjs": true, ".ts": true, ".jsx": true, ".tsx": true,
-	".py": true, ".rs": true, ".go": true, ".java": true, ".c": true, ".h": true,
-	".cpp": true, ".hpp": true, ".cs": true, ".php": true, ".rb": true,
-	".sh": true, ".bash": true, ".ps1": true,
-	".yml": true, ".yaml": true, ".toml": true, ".ini": true,
-	".css": true, ".scss": true, ".less": true, ".html": true, ".htm": true,
-	".xml": true, ".svg": true, ".sql": true,
+//
+// **不再手写**：由 desktop/langtable_gen.go 从 shared/languages.json 生成
+// （`node tools/gen-langtable.mjs`）。手写版本曾与前端 registry.js 各自维护，
+// 靠一行注释维持同步，结果白名单里的扩展名未必真有词法器 —— 表现为
+// 「能打开、能保存、永远无高亮」，没有任何地方报错。
+// 一致性由 test/run-tests.js 的「语言表一致性」用例锁定。
+var openTargets = buildOpenTargets()
+
+// buildOpenTargets 把生成的 languageId 映射压成查表用的 set。
+// 保留生成表的 languageId，方便将来按语言做服务端过滤（当前不用）。
+func buildOpenTargets() map[string]bool {
+	out := make(map[string]bool, len(generatedOpenTargets))
+	for ext := range generatedOpenTargets {
+		out[ext] = true
+	}
+	return out
 }
 
 // server 持有运行时状态。根目录可在启动时指定，也可在运行时切换，
@@ -57,6 +62,9 @@ var openTargets = map[string]bool{
 type server struct {
 	mu   sync.RWMutex
 	root string
+	// token 是本次启动的 API 会话令牌，见 guard.go。
+	// 只写一次（启动时），之后只读，因此不需要加锁。
+	token string
 }
 
 func (s *server) getRoot() string {
@@ -128,6 +136,10 @@ func main() {
 	}
 	static := http.FileServer(http.FS(sub))
 
+	// 会话令牌：注入页面，前端每次 /api/* 请求都带回。
+	// 见 guard.go 的威胁模型说明 —— 拦的是浏览器里别的站点借本机回环发请求。
+	srv.token = newAPIToken()
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/info", srv.handleInfo)
 	mux.HandleFunc("/api/list", srv.handleList)
@@ -157,6 +169,11 @@ func main() {
 				return
 			}
 		}
+		// index.html 是唯一需要注入令牌的静态资源
+		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+			srv.serveIndexWithToken(w, r, sub)
+			return
+		}
 		static.ServeHTTP(w, r)
 	})
 
@@ -183,7 +200,9 @@ func main() {
 	fmt.Printf("  退出方式: 右键托盘图标 → 退出（或关闭本窗口）\n")
 
 	httpServer := &http.Server{
-		Handler:           mux,
+		// 所有 /api/* 先过来源守卫（Origin / Content-Type / 会话令牌），
+		// 静态资源不受影响。威胁模型见 guard.go。
+		Handler:           apiGuard(mux, srv.token),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -416,7 +435,13 @@ func (s *server) handleRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if st.Size() > maxReadSize {
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "文件超过 32MB"})
+		// 报出实际大小：只说"超过 32MB"时用户不知道该不该换工具，
+		// 看到 1.2GB 才知道这是日志不是文档。
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
+			"error":      "文件超过 32MB 上限，已拒绝打开（见 docs/KNOWN-LIMITS.md）",
+			"sizeBytes":  strconv.FormatInt(st.Size(), 10),
+			"limitBytes": strconv.FormatInt(maxReadSize, 10),
+		})
 		return
 	}
 

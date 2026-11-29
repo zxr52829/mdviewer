@@ -116,6 +116,14 @@ export const SETTINGS_SCHEMA = [
         apply: 'self',
         hint: '选中文字时，全文相同文字标黄',
       },
+      {
+        id: 'editor.restoreCursor',
+        label: '记忆光标',
+        type: 'boolean',
+        default: true,
+        apply: 'self',
+        hint: '重开同一文件时回到上次的光标位置（按路径记，最多 200 个文件）',
+      },
     ],
   },
   {
